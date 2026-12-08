@@ -67,29 +67,45 @@
     return Math.abs(num % 1) < 1e-6 ? `${Math.round(num)}` : num.toFixed(1);
   }
 
+  function getI18n() {
+    return root.DexI18n || null;
+  }
+
+  function t(key, vars) {
+    const i18n = getI18n();
+    if (i18n) return i18n.t(key, vars);
+    return key;
+  }
+
+  function activeLocale() {
+    const i18n = getI18n();
+    return i18n ? i18n.getLocale() : undefined;
+  }
+
   function formatDurationMinutes(totalMins) {
     const m = Math.max(0, Math.round(totalMins));
     const hrs = Math.floor(m / 60);
     const rem = m % 60;
-    if (hrs > 0 && rem > 0) return `${hrs}h ${rem}m`;
-    if (hrs > 0) return `${hrs}h`;
+    const hUnit = getI18n()?.getLang() === "nl" ? "u" : "h";
+    if (hrs > 0 && rem > 0) return `${hrs}${hUnit} ${rem}m`;
+    if (hrs > 0) return `${hrs}${hUnit}`;
     return `${rem}m`;
   }
 
   function formatTime(ms) {
-    return new Date(ms).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+    return new Date(ms).toLocaleTimeString(activeLocale(), { hour: "numeric", minute: "2-digit" });
   }
 
   function formatDate(ms) {
-    return new Date(ms).toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" });
+    return new Date(ms).toLocaleDateString(activeLocale(), { month: "short", day: "numeric", year: "numeric" });
   }
 
   function formatShortDate(ms) {
-    return new Date(ms).toLocaleDateString([], { month: "short", day: "numeric" });
+    return new Date(ms).toLocaleDateString(activeLocale(), { month: "short", day: "numeric" });
   }
 
   function formatDateTime(ms) {
-    return new Date(ms).toLocaleString([], {
+    return new Date(ms).toLocaleString(activeLocale(), {
       month: "short",
       day: "numeric",
       hour: "numeric",
@@ -126,6 +142,7 @@
   }
 
   function computeDoseSpacing(lastDose, nowMs, minSpacingHours = 3.0, maxSpacingHours = 5.0) {
+    const i18n = getI18n();
     if (!lastDose) {
       return {
         status: "NO_PRIOR_DOSE",
@@ -134,8 +151,8 @@
         remainingToMinMinutes: 0,
         nextSafeMs: null,
         progress: 1,
-        headline: "Ready for first dose",
-        subtitle: "Log 2.5–7.5 mg anytime. Spacing timer (3–5 hrs) starts automatically."
+        headline: i18n ? t("readyFirstHeadline") : "Ready for first dose",
+        subtitle: i18n ? t("readyFirstSub") : "Log 2.5–7.5 mg anytime. Spacing timer (3–5 hrs) starts automatically."
       };
     }
 
@@ -154,8 +171,14 @@
         remainingToMinMinutes: remMin,
         nextSafeMs,
         progress: Math.min(1, Math.max(0, elapsedMs / minMs)),
-        headline: `Wait ${formatDurationMinutes(remMin)}`,
-        subtitle: `Safe window (${formatHoursCompact(minSpacingHours)}–${formatHoursCompact(maxSpacingHours)}h) opens at ${formatTime(nextSafeMs)}`
+        headline: i18n ? t("waitHeadline", { dur: formatDurationMinutes(remMin) }) : `Wait ${formatDurationMinutes(remMin)}`,
+        subtitle: i18n
+          ? t("waitSub", {
+              min: formatHoursCompact(minSpacingHours),
+              max: formatHoursCompact(maxSpacingHours),
+              time: formatTime(nextSafeMs)
+            })
+          : `Safe window (${formatHoursCompact(minSpacingHours)}–${formatHoursCompact(maxSpacingHours)}h) opens at ${formatTime(nextSafeMs)}`
       };
     }
 
@@ -167,8 +190,10 @@
         remainingToMinMinutes: 0,
         nextSafeMs,
         progress: 1,
-        headline: "Dose window open",
-        subtitle: `${formatDurationMinutes(elapsedMin)} since ${formatMg(lastDose.doseMg)} • OK anytime (including bedtime)`
+        headline: i18n ? t("optimalHeadline") : "Dose window open",
+        subtitle: i18n
+          ? t("optimalSub", { dur: formatDurationMinutes(elapsedMin), mg: formatMg(lastDose.doseMg) })
+          : `${formatDurationMinutes(elapsedMin)} since ${formatMg(lastDose.doseMg)} • OK anytime (including bedtime)`
       };
     }
 
@@ -179,8 +204,10 @@
       remainingToMinMinutes: 0,
       nextSafeMs,
       progress: 1,
-      headline: "Ready whenever needed",
-      subtitle: `${formatDurationMinutes(elapsedMin)} since last dose (${formatMg(lastDose.doseMg)})`
+      headline: i18n ? t("pastHeadline") : "Ready whenever needed",
+      subtitle: i18n
+        ? t("pastSub", { dur: formatDurationMinutes(elapsedMin), mg: formatMg(lastDose.doseMg) })
+        : `${formatDurationMinutes(elapsedMin)} since last dose (${formatMg(lastDose.doseMg)})`
     };
   }
 
@@ -664,7 +691,7 @@
         <polyline fill="none" stroke="#3b5b92" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" points="${diaPts}" />
         ${dots}
         <text x="${padL}" y="${height - 5}" font-size="10" fill="#64748b">${formatShortDate(sorted[0].timestamp)}</text>
-        <text x="${width / 2}" y="${height - 5}" text-anchor="middle" font-size="10" fill="#64748b">Dashed: 120 / 80 mmHg</text>
+        <text x="${width / 2}" y="${height - 5}" text-anchor="middle" font-size="10" fill="#64748b">${getI18n() ? t("bpChartDashed") : "Dashed: 120 / 80 mmHg"}</text>
         <text x="${width - padR}" y="${height - 5}" text-anchor="end" font-size="10" fill="#64748b">${formatShortDate(sorted[sorted.length - 1].timestamp)}</text>
       </svg>
     `;

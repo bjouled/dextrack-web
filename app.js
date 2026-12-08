@@ -2,6 +2,10 @@
   "use strict";
 
   const C = window.DexClinical;
+  const I = window.DexI18n;
+  const t = (key, vars) => I.t(key, vars);
+  const tOpt = (val) => I.tOption(val);
+
   const STORAGE_KEY = "dextrack_pwa_state_v1";
 
   const DEFAULT_SETTINGS = {
@@ -15,7 +19,8 @@
     weeklyBpReminderDays: [7],
     patientName: "",
     prescriberNote: "Dexamphetamine 2.5–7.5 mg (spaced 3–5 hrs, flexible timing)",
-    theme: "auto" // auto | light | dark
+    theme: "auto", // auto | light | dark
+    language: "en" // en | nl
   };
 
   function normalizeSettings(rawSettings) {
@@ -27,15 +32,16 @@
         : fallback,
       7
     );
+    merged.language = merged.language === "nl" ? "nl" : "en";
     return merged;
   }
 
   const RANGE_OPTIONS = [
-    { key: "7", label: "7 days", days: 7 },
-    { key: "14", label: "14 days", days: 14 },
-    { key: "30", label: "30 days", days: 30 },
-    { key: "90", label: "90 days", days: 90 },
-    { key: "all", label: "All time", days: null }
+    { key: "7", labelKey: "range7", days: 7 },
+    { key: "14", labelKey: "range14", days: 14 },
+    { key: "30", labelKey: "range30", days: 30 },
+    { key: "90", labelKey: "range90", days: 90 },
+    { key: "all", labelKey: "rangeAll", days: null }
   ];
 
   // State
@@ -82,12 +88,30 @@
     }
   }
 
-  function applyTheme() {
-    const t = store.settings.theme || "auto";
-    if (t === "auto") {
+  function applyThemeAndLang() {
+    I.setLang(store.settings.language || "en");
+
+    const theme = store.settings.theme || "auto";
+    if (theme === "auto") {
       document.documentElement.removeAttribute("data-theme");
     } else {
-      document.documentElement.setAttribute("data-theme", t);
+      document.documentElement.setAttribute("data-theme", theme);
+    }
+
+    const langBtn = document.getElementById("btn-lang-toggle");
+    if (langBtn) {
+      langBtn.textContent = I.getLang().toUpperCase();
+    }
+
+    const navLabels = {
+      "nav-label-today": t("navToday"),
+      "nav-label-logbook": t("navLogbook"),
+      "nav-label-bp": t("navBp"),
+      "nav-label-report": t("navReport")
+    };
+    for (const [id, text] of Object.entries(navLabels)) {
+      const el = document.getElementById(id);
+      if (el) el.textContent = text;
     }
   }
 
@@ -144,10 +168,15 @@
       if (delay > 5000 && delay < 2147483647) {
         activeTimers.push(
           setTimeout(() => {
-            new Notification(`How is your ${C.formatMg(dose.doseMg)} dose feeling?`, {
-              body: "Tap to log focus, mood, and any side effects in DexTrack.",
-              icon: "./icons/icon-192.png"
-            });
+            const title =
+              I.getLang() === "nl"
+                ? `Hoe voelt je dosis van ${C.formatMg(dose.doseMg)}?`
+                : `How is your ${C.formatMg(dose.doseMg)} dose feeling?`;
+            const body =
+              I.getLang() === "nl"
+                ? "Tik om focus, stemming en bijwerkingen te loggen in DexTrack."
+                : "Tap to log focus, mood, and any side effects in DexTrack.";
+            new Notification(title, { body, icon: "./icons/icon-192.png" });
           }, delay)
         );
       }
@@ -159,10 +188,15 @@
       if (delay > 5000 && delay < 2147483647) {
         activeTimers.push(
           setTimeout(() => {
-            new Notification("DexTrack: Dose window open", {
-              body: `${C.formatHoursCompact(hrs)} hours have passed since your ${C.formatMg(dose.doseMg)} dose.`,
-              icon: "./icons/icon-192.png"
-            });
+            const title =
+              I.getLang() === "nl"
+                ? "DexTrack: Dosisvenster open"
+                : "DexTrack: Dose window open";
+            const body =
+              I.getLang() === "nl"
+                ? `${C.formatHoursCompact(hrs)} uur verstreken sinds je dosis van ${C.formatMg(dose.doseMg)}.`
+                : `${C.formatHoursCompact(hrs)} hours have passed since your ${C.formatMg(dose.doseMg)} dose.`;
+            new Notification(title, { body, icon: "./icons/icon-192.png" });
           }, delay)
         );
       }
@@ -172,12 +206,12 @@
   // ---- Render Tabs ----
 
   function render() {
-    applyTheme();
+    applyThemeAndLang();
     const titleMap = {
-      today: "DexTrack",
-      logbook: "Logbook & Insights",
-      bp: "Blood Pressure",
-      report: "Doctor Report & Settings"
+      today: t("titleToday"),
+      logbook: t("titleLogbook"),
+      bp: t("titleBp"),
+      report: t("titleReport")
     };
     document.getElementById("topbar-title").textContent = titleMap[activeTab] || "DexTrack";
 
@@ -232,10 +266,10 @@
       ? `
         <div class="banner tone-primary" id="btn-install-pwa" role="button" tabindex="0">
           <div>
-            <div class="banner-title">${deferredInstallPrompt ? "Install DexTrack to Home Screen" : "Add DexTrack Button to Home Screen"}</div>
-            <div class="banner-sub">${deferredInstallPrompt ? "1-tap app icon + Log Dose / Check-In / BP shortcuts" : "Tap for 1-tap Home Screen icon & quick-log shortcut steps"}</div>
+            <div class="banner-title">${esc(deferredInstallPrompt ? t("installTitlePrompt") : t("installTitleGuide"))}</div>
+            <div class="banner-sub">${esc(deferredInstallPrompt ? t("installSubPrompt") : t("installSubGuide"))}</div>
           </div>
-          <span class="banner-cta">${deferredInstallPrompt ? "Install" : "How"}</span>
+          <span class="banner-cta">${esc(deferredInstallPrompt ? t("installCta") : t("howCta"))}</span>
         </div>
       `
       : "";
@@ -244,10 +278,10 @@
       ? `
         <div class="nudge-bar">
           <div class="nudge-text">
-            <strong>Dose logged (${C.formatMg(lastLoggedDoseForNudge.doseMg)})</strong> — want phone alerts even when Chrome is closed?
+            <strong>${esc(t("nudgeLogged", { mg: C.formatMg(lastLoggedDoseForNudge.doseMg) }))}</strong> ${esc(t("nudgePrompt"))}
           </div>
           <div style="display:flex;gap:8px;align-items:center;">
-            <button type="button" class="btn btn-outline btn-sm" id="btn-download-dose-ics">Add Calendar Nudges (.ics)</button>
+            <button type="button" class="btn btn-outline btn-sm" id="btn-download-dose-ics">${esc(t("btnAddDoseIcs"))}</button>
             <button type="button" class="btn btn-danger-text btn-sm" id="btn-dismiss-nudge" aria-label="Dismiss">✕</button>
           </div>
         </div>
@@ -257,18 +291,18 @@
     const bpAgo =
       weeklyBp.latest != null
         ? weeklyBp.daysSinceLast === 0
-          ? "today"
+          ? t("todayWord")
           : weeklyBp.daysSinceLast === 1
-          ? "yesterday"
-          : `${weeklyBp.daysSinceLast} days ago`
+          ? t("yesterdayWord")
+          : t("daysAgoWord", { n: weeklyBp.daysSinceLast })
         : null;
 
     return `
       ${installBanner}
       <section class="hero-card ${heroTone}" aria-label="Dose spacing status">
         <div class="hero-kicker">
-          <span>Dexamphetamine Spacing (${C.formatHoursCompact(s.minSpacingHours)}–${C.formatHoursCompact(s.maxTargetSpacingHours)}h)</span>
-          <span>${spacing.lastDose?.isBedtimeDose ? "Bedtime" : "24/7 Flexible"}</span>
+          <span>${esc(t("spacingKicker", { min: C.formatHoursCompact(s.minSpacingHours), max: C.formatHoursCompact(s.maxTargetSpacingHours) }))}</span>
+          <span>${esc(spacing.lastDose?.isBedtimeDose ? t("bedtimeBadge") : t("flexibleBadge"))}</span>
         </div>
         <h2 class="hero-headline">${esc(spacing.headline)}</h2>
         <p class="hero-sub">${esc(spacing.subtitle)}</p>
@@ -279,8 +313,8 @@
             <div class="progress-fill" style="width:${Math.round(spacing.progress * 100)}%"></div>
           </div>
           <div class="hero-meta">
-            <span>Last: ${C.formatMg(spacing.lastDose.doseMg)} at ${C.formatTime(spacing.lastDose.timestamp)}</span>
-            <span>${C.formatDurationMinutes(spacing.elapsedMinutes)} ago</span>
+            <span>${esc(t("lastDoseMeta", { mg: C.formatMg(spacing.lastDose.doseMg), time: C.formatTime(spacing.lastDose.timestamp) }))}</span>
+            <span>${esc(t("agoMeta", { dur: C.formatDurationMinutes(spacing.elapsedMinutes) }))}</span>
           </div>
         `
             : ""
@@ -288,52 +322,48 @@
       </section>
 
       <div class="grid-2">
-        <button type="button" class="btn btn-primary" id="btn-quick-dose">+ Log Dose</button>
-        <button type="button" class="btn btn-tonal" id="btn-quick-checkin">Symptom Check-In</button>
+        <button type="button" class="btn btn-primary" id="btn-quick-dose">${esc(t("btnLogDose"))}</button>
+        <button type="button" class="btn btn-tonal" id="btn-quick-checkin">${esc(t("btnCheckIn"))}</button>
       </div>
 
       ${nudgeBar}
 
       <div class="grid-2">
         <div class="stat-card">
-          <div class="stat-label">Today's Total</div>
+          <div class="stat-label">${esc(t("statTodayTotal"))}</div>
           <div class="stat-value">${C.formatMg(todayMg)}</div>
-          <div class="stat-sub">${todayDoses.length} ${todayDoses.length === 1 ? "dose" : "doses"}</div>
+          <div class="stat-sub">${todayDoses.length} ${esc(todayDoses.length === 1 ? t("doseWordOne") : t("doseWordMany"))}</div>
         </div>
         <div class="stat-card">
-          <div class="stat-label">Last 24 Hours</div>
+          <div class="stat-label">${esc(t("statLast24h"))}</div>
           <div class="stat-value">${C.formatMg(last24hMg)}</div>
-          <div class="stat-sub">Includes overnight</div>
+          <div class="stat-sub">${esc(t("statIncludesOvernight"))}</div>
         </div>
       </div>
 
       <div class="banner ${weeklyBp.goalMet ? "tone-safe" : "tone-amber"}" id="btn-banner-bp" role="button" tabindex="0">
         <div>
           <div class="banner-title">
-            ${
-              weeklyBp.goalMet
-                ? `Weekly BP goal met (${weeklyBp.countThisWeek}/1 this week)`
-                : "Weekly Blood Pressure Due (0/1)"
-            }
+            ${esc(weeklyBp.goalMet ? t("bpBannerMet", { count: weeklyBp.countThisWeek }) : t("bpBannerDue"))}
           </div>
           <div class="banner-sub">
-            ${
+            ${esc(
               weeklyBp.latest
-                ? `Latest: ${weeklyBp.latest.systolic}/${weeklyBp.latest.diastolic} mmHg (${bpAgo})`
-                : "Tap to log your required weekly measurement"
-            }
+                ? t("bpLatest", { sys: weeklyBp.latest.systolic, dia: weeklyBp.latest.diastolic, ago: bpAgo })
+                : t("bpTapToLog")
+            )}
           </div>
         </div>
-        <span class="banner-cta">Log BP</span>
+        <span class="banner-cta">${esc(t("bpBannerCta"))}</span>
       </div>
 
-      <h3 class="section-heading">Today's Activity</h3>
+      <h3 class="section-heading">${esc(t("todayActivity"))}</h3>
       ${
         todayEvents.length === 0
           ? `
         <div class="empty-state">
-          <div class="empty-title">No entries logged today</div>
-          <div class="empty-sub">Tap <strong>+ Log Dose</strong> when you take dexamphetamine (2.5–7.5 mg). Your 3–5 hr spacing timer starts automatically and works anytime, including bedtime.</div>
+          <div class="empty-title">${esc(t("emptyTodayTitle"))}</div>
+          <div class="empty-sub">${t("emptyTodaySub")}</div>
         </div>
       `
           : todayEvents.map((ev) => renderEntryCard(ev, false)).join("")
@@ -358,30 +388,30 @@
     const insightsHtml = insights.length
       ? `
         <section class="card">
-          <h2 class="section-heading" style="margin-top:0;">Dose-Response Insights</h2>
+          <h2 class="section-heading" style="margin-top:0;">${esc(t("insightsTitle"))}</h2>
           <p class="field-hint" style="margin:4px 0 10px;">
-            Compares average symptom scores (1–5) and reported side effects across dosages to help find your ideal dose.
+            ${esc(t("insightsSub"))}
           </p>
           ${insights
             .map((b) => {
               const scores = [
-                b.avgFocus != null ? `Focus ${b.avgFocus.toFixed(1)}` : null,
-                b.avgExecutive != null ? `Exec ${b.avgExecutive.toFixed(1)}` : null,
-                b.avgCalm != null ? `Calm ${b.avgCalm.toFixed(1)}` : null,
-                b.avgMood != null ? `Mood ${b.avgMood.toFixed(1)}` : null,
-                b.avgEnergy != null ? `Energy ${b.avgEnergy.toFixed(1)}` : null,
-                b.avgImpulse != null ? `Impulse ${b.avgImpulse.toFixed(1)}` : null
+                b.avgFocus != null ? `${t("shortFocus")} ${b.avgFocus.toFixed(1)}` : null,
+                b.avgExecutive != null ? `${t("shortExec")} ${b.avgExecutive.toFixed(1)}` : null,
+                b.avgCalm != null ? `${t("shortCalm")} ${b.avgCalm.toFixed(1)}` : null,
+                b.avgMood != null ? `${t("shortMood")} ${b.avgMood.toFixed(1)}` : null,
+                b.avgEnergy != null ? `${t("shortEnergy")} ${b.avgEnergy.toFixed(1)}` : null,
+                b.avgImpulse != null ? `${t("shortImpulse")} ${b.avgImpulse.toFixed(1)}` : null
               ].filter(Boolean);
               const seStr = b.topSideEffects.length
-                ? `<div class="entry-alert">Side effects: ${esc(b.topSideEffects.map(([k, v]) => `${k} (${v})`).join(", "))}</div>`
+                ? `<div class="entry-alert">${esc(t("sideEffectsPrefix"))}: ${esc(b.topSideEffects.map(([k, v]) => `${tOpt(k)} (${v})`).join(", "))}</div>`
                 : "";
               return `
                 <div class="insight-row">
                   <div class="entry-top">
                     <span class="entry-title" style="color:var(--primary);">${esc(b.doseLabel)}</span>
-                    <span class="entry-time">${b.doseCount} ${b.doseCount === 1 ? "dose" : "doses"} • ${b.checkInCount} ${b.checkInCount === 1 ? "check-in" : "check-ins"}</span>
+                    <span class="entry-time">${b.doseCount} ${esc(b.doseCount === 1 ? t("doseWordOne") : t("doseWordMany"))} • ${b.checkInCount} ${esc(b.checkInCount === 1 ? t("checkInWordOne") : t("checkInWordMany"))}</span>
                   </div>
-                  <div class="entry-meta">${scores.length ? esc(scores.join(" • ")) : "No linked check-ins yet"}</div>
+                  <div class="entry-meta">${scores.length ? esc(scores.join(" • ")) : esc(t("noLinkedCheckIns"))}</div>
                   ${seStr}
                 </div>
               `;
@@ -392,10 +422,10 @@
       : "";
 
     const filters = [
-      { key: "all", label: "All" },
-      { key: "dose", label: "Doses" },
-      { key: "checkin", label: "Check-Ins" },
-      { key: "bp", label: "Blood Pressure" }
+      { key: "all", label: t("filterAll") },
+      { key: "dose", label: t("filterDoses") },
+      { key: "checkin", label: t("filterCheckIns") },
+      { key: "bp", label: t("filterBp") }
     ];
 
     return `
@@ -403,7 +433,7 @@
       <div class="chip-row" role="tablist" aria-label="Filter logbook">
         ${filters
           .map(
-            (f) => `<button type="button" class="chip ${logFilter === f.key ? "selected" : ""}" data-filter="${f.key}">${f.label}</button>`
+            (f) => `<button type="button" class="chip ${logFilter === f.key ? "selected" : ""}" data-filter="${f.key}">${esc(f.label)}</button>`
           )
           .join("")}
       </div>
@@ -411,8 +441,8 @@
         items.length === 0
           ? `
         <div class="empty-state">
-          <div class="empty-title">No matching entries yet</div>
-          <div class="empty-sub">Your doses, symptom check-ins, and blood pressure measurements will appear here chronologically.</div>
+          <div class="empty-title">${esc(t("emptyLogTitle"))}</div>
+          <div class="empty-sub">${esc(t("emptyLogSub"))}</div>
         </div>
       `
           : items.map((ev) => renderEntryCard(ev, true)).join("")
@@ -436,21 +466,17 @@
     return `
       <section class="hero-card ${weekly.goalMet ? "tone-optimal" : "tone-wait"}">
         <div class="hero-kicker">
-          <span>Weekly Requirement (Min 1/Week)</span>
+          <span>${esc(t("bpReqKicker"))}</span>
           <span>${weekly.countThisWeek} / 1</span>
         </div>
         <h2 class="hero-headline" style="font-size:1.35rem;">
-          ${weekly.goalMet ? "This Week's Requirement Complete" : "Weekly Blood Pressure Due"}
+          ${esc(weekly.goalMet ? t("bpReqComplete") : t("bpReqDue"))}
         </h2>
         <p class="hero-sub">
-          ${
-            weekly.goalMet
-              ? `You've logged ${weekly.countThisWeek} reading(s) this week. Feel free to add extra readings (e.g. at peak medication effect).`
-              : "0 readings logged this week. Rest seated for 5 minutes with feet flat before measuring."
-          }
+          ${esc(weekly.goalMet ? t("bpReqCompleteSub", { count: weekly.countThisWeek }) : t("bpReqDueSub"))}
         </p>
         <div style="margin-top:12px;">
-          <button type="button" class="btn btn-primary btn-sm" id="btn-bp-add">+ Log Blood Pressure</button>
+          <button type="button" class="btn btn-primary btn-sm" id="btn-bp-add">${esc(t("btnLogBp"))}</button>
         </div>
       </section>
 
@@ -459,14 +485,14 @@
           ? `
         <div class="grid-2">
           <div class="stat-card">
-            <div class="stat-label">Average BP</div>
+            <div class="stat-label">${esc(t("avgBpLabel"))}</div>
             <div class="stat-value">${avgSys}/${avgDia}</div>
-            <div class="stat-sub">${esc(avgCat.label)}</div>
+            <div class="stat-sub">${esc(tOpt(avgCat.label))}</div>
           </div>
           <div class="stat-card">
-            <div class="stat-label">Avg Pulse</div>
+            <div class="stat-label">${esc(t("avgPulseLabel"))}</div>
             <div class="stat-value">${avgPulse != null ? `${avgPulse} bpm` : "—"}</div>
-            <div class="stat-sub">${readings.length} total ${readings.length === 1 ? "reading" : "readings"}</div>
+            <div class="stat-sub">${esc(t("totalReadingsLabel", { n: readings.length, unit: readings.length === 1 ? t("readingWordOne") : t("readingWordMany") }))}</div>
           </div>
         </div>
       `
@@ -475,27 +501,27 @@
 
       <section class="card">
         <div class="entry-top" style="margin-bottom:8px;">
-          <h3 class="section-heading" style="margin:0;">Blood Pressure Trend</h3>
+          <h3 class="section-heading" style="margin:0;">${esc(t("bpTrendTitle"))}</h3>
           <div class="chart-legend">
-            <span class="legend-item"><span class="legend-dot" style="background:#be123c;"></span>Systolic</span>
-            <span class="legend-item"><span class="legend-dot" style="background:#3b5b92;"></span>Diastolic</span>
+            <span class="legend-item"><span class="legend-dot" style="background:#be123c;"></span>${esc(t("systolic"))}</span>
+            <span class="legend-item"><span class="legend-dot" style="background:#3b5b92;"></span>${esc(t("diastolic"))}</span>
           </div>
         </div>
         <div class="chart-wrap">
           ${
             chartSvg ||
-            `<p class="field-hint" style="margin:12px 0;">Log at least 2 readings to see your systolic & diastolic trend chart.</p>`
+            `<p class="field-hint" style="margin:12px 0;">${esc(t("bpChartHint"))}</p>`
           }
         </div>
       </section>
 
-      <h3 class="section-heading">Recorded Measurements</h3>
+      <h3 class="section-heading">${esc(t("recordedMeasurements"))}</h3>
       ${
         readings.length === 0
           ? `
         <div class="empty-state">
-          <div class="empty-title">No blood pressure readings yet</div>
-          <div class="empty-sub">Tap <strong>+ Log Blood Pressure</strong> above to record your systolic, diastolic, and pulse readings.</div>
+          <div class="empty-title">${esc(t("emptyBpTitle"))}</div>
+          <div class="empty-sub">${t("emptyBpSub")}</div>
         </div>
       `
           : readings.map((b) => renderEntryCard({ type: "bp", ts: b.timestamp, item: b }, true)).join("")
@@ -517,43 +543,43 @@
     return `
       <section class="card" style="display:flex;flex-direction:column;gap:13px;">
         <div>
-          <h2 class="section-heading" style="margin:0;">Doctor Check-In Report</h2>
+          <h2 class="section-heading" style="margin:0;">${esc(t("doctorReportTitle"))}</h2>
           <p class="field-hint" style="margin:4px 0 0;">
-            Export a clean clinical PDF (summary metrics, dose-response table, BP trend chart & full log) or a raw CSV spreadsheet.
+            ${esc(t("doctorReportSub"))}
           </p>
         </div>
 
         <div class="chip-row">
           ${RANGE_OPTIONS.map(
-            (opt) => `<button type="button" class="chip ${reportRange === opt.key ? "selected" : ""}" data-range="${opt.key}">${opt.label}</button>`
+            (opt) => `<button type="button" class="chip ${reportRange === opt.key ? "selected" : ""}" data-range="${opt.key}">${esc(t(opt.labelKey))}</button>`
           ).join("")}
         </div>
 
         <div class="kv-list">
-          <div class="kv-row"><span>Report Period</span><span>${esc(C.formatDate(summary.rangeStartMs))} – ${esc(C.formatDate(summary.rangeEndMs))}</span></div>
-          <div class="kv-row"><span>Doses Logged</span><span>${summary.totalDoses}${summary.avgDailyMg != null ? ` (avg ${C.formatMg(summary.avgDailyMg)}/day)` : ""}</span></div>
-          <div class="kv-row"><span>Avg Dose Spacing</span><span>${summary.avgSpacingHours != null ? `${summary.avgSpacingHours.toFixed(1)} hrs` : "—"}</span></div>
-          <div class="kv-row"><span>Symptom Check-Ins</span><span>${summary.totalCheckIns}${summary.avgFocus != null ? ` (avg focus ${summary.avgFocus.toFixed(1)}/5)` : ""}</span></div>
-          <div class="kv-row"><span>Blood Pressure</span><span>${summary.avgSystolic != null ? `Avg ${summary.avgSystolic}/${summary.avgDiastolic} mmHg (${summary.totalBpReadings})` : "0 readings"}</span></div>
-          <div class="kv-row"><span>Weekly BP Compliance</span><span>${summary.weeksMeetingGoal} of ${summary.weeksCovered} week(s) met ≥1/wk</span></div>
+          <div class="kv-row"><span>${esc(t("previewPeriod"))}</span><span>${esc(C.formatDate(summary.rangeStartMs))} – ${esc(C.formatDate(summary.rangeEndMs))}</span></div>
+          <div class="kv-row"><span>${esc(t("previewDoses"))}</span><span>${summary.totalDoses}${summary.avgDailyMg != null ? ` (${esc(t("previewAvgDaily", { mg: C.formatMg(summary.avgDailyMg) }))})` : ""}</span></div>
+          <div class="kv-row"><span>${esc(t("previewAvgSpacing"))}</span><span>${summary.avgSpacingHours != null ? `${summary.avgSpacingHours.toFixed(1)} ${esc(t("hrsUnit"))}` : "—"}</span></div>
+          <div class="kv-row"><span>${esc(t("previewCheckIns"))}</span><span>${summary.totalCheckIns}${summary.avgFocus != null ? ` (${esc(t("previewAvgFocus", { val: summary.avgFocus.toFixed(1) }))})` : ""}</span></div>
+          <div class="kv-row"><span>${esc(t("previewBp"))}</span><span>${summary.avgSystolic != null ? esc(t("previewBpAvg", { sys: summary.avgSystolic, dia: summary.avgDiastolic, n: summary.totalBpReadings })) : esc(t("previewBpNone"))}</span></div>
+          <div class="kv-row"><span>${esc(t("previewBpCompliance"))}</span><span>${esc(t("previewBpComplianceVal", { met: summary.weeksMeetingGoal, total: summary.weeksCovered }))}</span></div>
         </div>
 
         <div class="grid-2">
-          <button type="button" class="btn btn-primary" id="btn-export-pdf">Print / Save PDF</button>
-          <button type="button" class="btn btn-outline" id="btn-export-csv">Export / Share CSV</button>
+          <button type="button" class="btn btn-primary" id="btn-export-pdf">${esc(t("btnPrintPdf"))}</button>
+          <button type="button" class="btn btn-outline" id="btn-export-csv">${esc(t("btnExportCsv"))}</button>
         </div>
       </section>
 
       <section class="card" style="display:flex;flex-direction:column;gap:14px;">
-        <h2 class="section-heading" style="margin:0;">Spacing & Reminders</h2>
+        <h2 class="section-heading" style="margin:0;">${esc(t("spacingSettingsTitle"))}</h2>
 
         <div class="field">
-          <label class="field-label">Minimum dose spacing guardrail</label>
-          <span class="field-hint">Warns if you try to log a dose sooner than this interval (applies 24/7 including bedtime).</span>
+          <label class="field-label">${esc(t("minSpacingLabel"))}</label>
+          <span class="field-hint">${esc(t("minSpacingHint"))}</span>
           <div class="chip-row">
             ${[3.0, 3.5, 4.0]
               .map(
-                (h) => `<button type="button" class="chip ${s.minSpacingHours === h ? "selected" : ""}" data-min-spacing="${h}">${C.formatHoursCompact(h)} hrs</button>`
+                (h) => `<button type="button" class="chip ${s.minSpacingHours === h ? "selected" : ""}" data-min-spacing="${h}">${C.formatHoursCompact(h)} ${esc(t("hrsUnit"))}</button>`
               )
               .join("")}
           </div>
@@ -561,8 +587,8 @@
 
         <div class="toggle-row">
           <div>
-            <div class="field-label">Dose window ready alert</div>
-            <div class="field-hint">Target delay for spacing reminder</div>
+            <div class="field-label">${esc(t("doseAlertLabel"))}</div>
+            <div class="field-hint">${esc(t("doseAlertHint"))}</div>
           </div>
           <label class="switch">
             <input type="checkbox" id="set-dose-alert" ${s.doseReadyAlertEnabled ? "checked" : ""}>
@@ -575,7 +601,7 @@
                 ${[3.0, 3.5, 4.0, 4.5]
                   .filter((h) => h >= s.minSpacingHours)
                   .map(
-                    (h) => `<button type="button" class="chip ${s.doseReadyAlertHours === h ? "selected" : ""}" data-alert-hrs="${h}">After ${C.formatHoursCompact(h)}h</button>`
+                    (h) => `<button type="button" class="chip ${s.doseReadyAlertHours === h ? "selected" : ""}" data-alert-hrs="${h}">${esc(t("afterHrs", { h: C.formatHoursCompact(h) }))}</button>`
                   )
                   .join("")}
               </div>`
@@ -584,8 +610,8 @@
 
         <div class="toggle-row">
           <div>
-            <div class="field-label">Post-dose check-in nudge</div>
-            <div class="field-hint">Rate focus, mood & side effects near peak effect</div>
+            <div class="field-label">${esc(t("checkInNudgeLabel"))}</div>
+            <div class="field-hint">${esc(t("checkInNudgeHint"))}</div>
           </div>
           <label class="switch">
             <input type="checkbox" id="set-checkin-nudge" ${s.checkInNudgeEnabled ? "checked" : ""}>
@@ -596,12 +622,12 @@
           s.checkInNudgeEnabled
             ? `<div class="chip-row">
                 ${[
-                  [60, "1 hr"],
-                  [90, "1.5 hrs"],
-                  [120, "2 hrs"]
+                  [60, t("hr1")],
+                  [90, t("hr15")],
+                  [120, t("hr2")]
                 ]
                   .map(
-                    ([m, lbl]) => `<button type="button" class="chip ${s.checkInNudgeMinutes === m ? "selected" : ""}" data-checkin-min="${m}">${lbl}</button>`
+                    ([m, lbl]) => `<button type="button" class="chip ${s.checkInNudgeMinutes === m ? "selected" : ""}" data-checkin-min="${m}">${esc(lbl)}</button>`
                   )
                   .join("")}
               </div>`
@@ -609,28 +635,20 @@
         }
 
         <div class="field">
-          <label class="field-label">Blood pressure reminder days (min 1/week required)</label>
-          <span class="field-hint">Selected (${s.weeklyBpReminderDays.length}): ${s.weeklyBpReminderDays.map((d) => C.DAY_NAMES[d]).join(", ")}. Tap days to toggle — at least 1 day must stay selected.</span>
+          <label class="field-label">${esc(t("bpDaysLabel"))}</label>
+          <span class="field-hint">${esc(t("bpDaysHint", { count: s.weeklyBpReminderDays.length, days: s.weeklyBpReminderDays.map((d) => I.dayFull(d)).join(", ") }))}</span>
           <div class="chip-row">
-            ${[
-              [1, "Mon"],
-              [2, "Tue"],
-              [3, "Wed"],
-              [4, "Thu"],
-              [5, "Fri"],
-              [6, "Sat"],
-              [7, "Sun"]
-            ]
+            ${[1, 2, 3, 4, 5, 6, 7]
               .map(
-                ([num, lbl]) => `<button type="button" class="chip ${s.weeklyBpReminderDays.includes(num) ? "selected" : ""}" data-bp-day="${num}" aria-pressed="${s.weeklyBpReminderDays.includes(num)}">${lbl}</button>`
+                (num) => `<button type="button" class="chip ${s.weeklyBpReminderDays.includes(num) ? "selected" : ""}" data-bp-day="${num}" aria-pressed="${s.weeklyBpReminderDays.includes(num)}">${esc(I.dayShort(num))}</button>`
               )
               .join("")}
           </div>
           <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:4px;">
-            <button type="button" class="btn btn-outline btn-sm" id="btn-weekly-bp-ics">Add BP Schedule to Calendar (.ics)</button>
+            <button type="button" class="btn btn-outline btn-sm" id="btn-weekly-bp-ics">${esc(t("btnAddBpIcs"))}</button>
             ${
               notifSupported && notifPerm !== "granted"
-                ? `<button type="button" class="btn btn-outline btn-sm" id="btn-enable-web-notif">Enable In-App Alerts</button>`
+                ? `<button type="button" class="btn btn-outline btn-sm" id="btn-enable-web-notif">${esc(t("btnEnableWebNotif"))}</button>`
                 : ""
             }
           </div>
@@ -638,25 +656,34 @@
       </section>
 
       <section class="card" style="display:flex;flex-direction:column;gap:12px;">
-        <h2 class="section-heading" style="margin:0;">Report Header & Appearance</h2>
+        <h2 class="section-heading" style="margin:0;">${esc(t("reportHeaderTitle"))}</h2>
+
         <div class="field">
-          <label class="field-label" for="set-patient-name">Your Name (optional, printed on PDF/CSV)</label>
-          <input class="input" id="set-patient-name" type="text" value="${esc(s.patientName)}" placeholder="Leave blank if preferred">
+          <label class="field-label">${esc(t("languageTitle"))}</label>
+          <div class="chip-row">
+            <button type="button" class="chip ${s.language === "en" ? "selected" : ""}" data-lang-choice="en">English</button>
+            <button type="button" class="chip ${s.language === "nl" ? "selected" : ""}" data-lang-choice="nl">Nederlands</button>
+          </div>
+        </div>
+
+        <div class="field">
+          <label class="field-label" for="set-patient-name">${esc(t("patientNameLabel"))}</label>
+          <input class="input" id="set-patient-name" type="text" value="${esc(s.patientName)}" placeholder="${esc(t("patientNamePlaceholder"))}">
         </div>
         <div class="field">
-          <label class="field-label" for="set-regimen">Prescribed Regimen Note</label>
+          <label class="field-label" for="set-regimen">${esc(t("regimenLabel"))}</label>
           <input class="input" id="set-regimen" type="text" value="${esc(s.prescriberNote)}">
         </div>
         <div class="field">
-          <label class="field-label">Theme</label>
+          <label class="field-label">${esc(t("themeLabel"))}</label>
           <div class="chip-row">
             ${[
-              ["auto", "System"],
-              ["light", "Light"],
-              ["dark", "Dark"]
+              ["auto", t("themeAuto")],
+              ["light", t("themeLight")],
+              ["dark", t("themeDark")]
             ]
               .map(
-                ([k, lbl]) => `<button type="button" class="chip ${s.theme === k ? "selected" : ""}" data-theme-choice="${k}">${lbl}</button>`
+                ([k, lbl]) => `<button type="button" class="chip ${s.theme === k ? "selected" : ""}" data-theme-choice="${k}">${esc(lbl)}</button>`
               )
               .join("")}
           </div>
@@ -664,21 +691,17 @@
       </section>
 
       <section class="card" style="display:flex;flex-direction:column;gap:10px;">
-        <h2 class="section-heading" style="margin:0;">Home Screen Icon &amp; 1-Tap Shortcuts</h2>
-        <p class="field-hint" style="margin:0;">
-          Pin DexTrack as a button on your Android Home Screen, plus optional 1-tap buttons that open straight into Log Dose, Check-In, or Log BP.
-        </p>
-        <button type="button" class="btn btn-outline btn-sm" id="btn-open-shortcut-guide">Set Up Home Screen Button &amp; Shortcuts</button>
+        <h2 class="section-heading" style="margin:0;">${esc(t("shortcutsCardTitle"))}</h2>
+        <p class="field-hint" style="margin:0;">${esc(t("shortcutsCardSub"))}</p>
+        <button type="button" class="btn btn-outline btn-sm" id="btn-open-shortcut-guide">${esc(t("btnOpenShortcutGuide"))}</button>
       </section>
 
       <section class="card" style="display:flex;flex-direction:column;gap:10px;">
-        <h2 class="section-heading" style="margin:0;">Local Backup & Privacy</h2>
-        <p class="field-hint" style="margin:0;">
-          All data stays 100% on your phone's local storage — nothing is ever sent to a server. Save a JSON backup before clearing Chrome data or changing phones.
-        </p>
+        <h2 class="section-heading" style="margin:0;">${esc(t("backupCardTitle"))}</h2>
+        <p class="field-hint" style="margin:0;">${esc(t("backupCardSub"))}</p>
         <div class="grid-2">
-          <button type="button" class="btn btn-outline btn-sm" id="btn-backup-json">Export JSON Backup</button>
-          <button type="button" class="btn btn-outline btn-sm" id="btn-restore-json">Restore JSON Backup</button>
+          <button type="button" class="btn btn-outline btn-sm" id="btn-backup-json">${esc(t("btnBackupJson"))}</button>
+          <button type="button" class="btn btn-outline btn-sm" id="btn-restore-json">${esc(t("btnRestoreJson"))}</button>
         </div>
         <input type="file" id="input-restore-file" accept="application/json,.json" hidden>
       </section>
@@ -694,9 +717,9 @@
     if (ev.type === "dose") {
       const d = ev.item;
       const tags = [];
-      if (d.isBedtimeDose) tags.push("Bedtime dose");
-      if (d.takenWithFood === true) tags.push("With food");
-      if (d.takenWithFood === false) tags.push("Empty stomach");
+      if (d.isBedtimeDose) tags.push(t("bedtimeDoseTag"));
+      if (d.takenWithFood === true) tags.push(t("withFoodTag"));
+      if (d.takenWithFood === false) tags.push(t("emptyStomachTag"));
       if (d.notes) tags.push(d.notes);
 
       return `
@@ -704,7 +727,7 @@
           <span class="entry-dot dose"></span>
           <div class="entry-body">
             <div class="entry-top">
-              <span class="entry-title">Dexamphetamine ${C.formatMg(d.doseMg)}</span>
+              <span class="entry-title">${esc(t("medName"))} ${C.formatMg(d.doseMg)}</span>
               <span class="entry-time">${esc(timeStr)}</span>
             </div>
             ${tags.length ? `<div class="entry-meta">${esc(tags.join(" • "))}</div>` : ""}
@@ -716,19 +739,19 @@
 
     if (ev.type === "checkin") {
       const c = ev.item;
-      const timing = c.hoursSinceLastDose != null ? ` (+${c.hoursSinceLastDose.toFixed(1)}h post-dose)` : "";
+      const timing = c.hoursSinceLastDose != null ? ` ${t("postDoseTag", { h: c.hoursSinceLastDose.toFixed(1) })}` : "";
       const scores = [
-        c.focus != null ? `Focus ${c.focus}/5` : null,
-        c.executive != null ? `Exec ${c.executive}/5` : null,
-        c.calm != null ? `Calm ${c.calm}/5` : null,
-        c.mood != null ? `Mood ${c.mood}/5` : null,
-        c.energy != null ? `Energy ${c.energy}/5` : null,
-        c.impulse != null ? `Impulse ${c.impulse}/5` : null
+        c.focus != null ? `${t("shortFocus")} ${c.focus}/5` : null,
+        c.executive != null ? `${t("shortExec")} ${c.executive}/5` : null,
+        c.calm != null ? `${t("shortCalm")} ${c.calm}/5` : null,
+        c.mood != null ? `${t("shortMood")} ${c.mood}/5` : null,
+        c.energy != null ? `${t("shortEnergy")} ${c.energy}/5` : null,
+        c.impulse != null ? `${t("shortImpulse")} ${c.impulse}/5` : null
       ].filter(Boolean);
       const se = c.sideEffects || [];
       const ctxParts = [
-        ...(c.contextFactors || []),
-        c.sleepHours != null ? `${c.sleepHours}h sleep` : null
+        ...(c.contextFactors || []).map(tOpt),
+        c.sleepHours != null ? t("sleepHoursTag", { h: c.sleepHours }) : null
       ].filter(Boolean);
       const phaseTone =
         c.effectPhase === "Working well (peak)"
@@ -739,21 +762,25 @@
           ? "amber"
           : "teal";
       const phaseBadge = c.effectPhase
-        ? `<span class="badge badge-${phaseTone}" style="margin-left:6px;">${esc(c.effectPhase)}</span>`
+        ? `<span class="badge badge-${phaseTone}" style="margin-left:6px;">${esc(tOpt(c.effectPhase))}</span>`
         : "";
       return `
         <article class="entry-card" data-edit-type="checkin" data-edit-id="${c.id}">
           <span class="entry-dot checkin"></span>
           <div class="entry-body">
             <div class="entry-top">
-              <span class="entry-title">Check-In${esc(timing)}${phaseBadge}</span>
+              <span class="entry-title">${esc(t("checkInTitle"))}${esc(timing)}${phaseBadge}</span>
               <span class="entry-time">${esc(timeStr)}</span>
             </div>
             ${scores.length ? `<div class="entry-meta" style="color:var(--text);">${esc(scores.join(" • "))}</div>` : ""}
             <div class="${se.length ? "entry-alert" : "entry-meta"}">
-              ${se.length ? esc(`Side effects (${C.severityLabel(c.severity)}): ${se.join(", ")}`) : "No side effects"}
+              ${
+                se.length
+                  ? esc(`${t("sideEffectsPrefix")} (${tOpt(C.severityLabel(c.severity))}): ${se.map(tOpt).join(", ")}`)
+                  : esc(t("noSideEffects"))
+              }
             </div>
-            ${ctxParts.length ? `<div class="entry-meta">Context: ${esc(ctxParts.join(" • "))}</div>` : ""}
+            ${ctxParts.length ? `<div class="entry-meta">${esc(t("contextPrefix"))}: ${esc(ctxParts.join(" • "))}</div>` : ""}
             ${c.notes ? `<div class="entry-meta">${esc(c.notes)}</div>` : ""}
           </div>
           ${delBtn}
@@ -765,15 +792,15 @@
     const cat = C.classifyBP(b.systolic, b.diastolic);
     const meta = [
       b.pulse != null ? `${b.pulse} bpm` : null,
-      `${b.context || "Resting"} (${b.arm || "Left"} arm)`,
-      b.hoursSinceLastDose != null ? `+${b.hoursSinceLastDose.toFixed(1)}h post-dose` : null
+      `${tOpt(b.context || "Resting")} (${t("armSuffix", { arm: tOpt(b.arm || "Left") })})`,
+      b.hoursSinceLastDose != null ? t("postDoseTag", { h: b.hoursSinceLastDose.toFixed(1) }).replace(/[()]/g, "") : null
     ].filter(Boolean);
     return `
       <article class="entry-card" data-edit-type="bp" data-edit-id="${b.id}">
         <span class="entry-dot bp"></span>
         <div class="entry-body">
           <div class="entry-top">
-            <span class="entry-title">${b.systolic}/${b.diastolic} mmHg <span class="badge badge-${cat.tone}" style="margin-left:4px;">${esc(cat.short)}</span></span>
+            <span class="entry-title">${b.systolic}/${b.diastolic} mmHg <span class="badge badge-${cat.tone}" style="margin-left:4px;">${esc(tOpt(cat.short))}</span></span>
             <span class="entry-time">${esc(timeStr)}</span>
           </div>
           <div class="entry-meta">${esc(meta.join(" • "))}</div>
@@ -800,7 +827,7 @@
         const choice = await deferredInstallPrompt.userChoice;
         if (choice.outcome === "accepted") {
           deferredInstallPrompt = null;
-          showToast("Installing DexTrack to Home Screen…");
+          showToast(t("installingToast"));
           render();
         }
       } else {
@@ -816,7 +843,7 @@
       if (!lastLoggedDoseForNudge) return;
       const ics = C.buildPostDoseIcs(lastLoggedDoseForNudge, store.settings);
       downloadFile(ics, `DexTrack_Reminders_${Date.now()}.ics`, "text/calendar");
-      showToast("Calendar reminders downloaded — tap to open in Calendar");
+      showToast(t("icsDoseToast"));
     });
 
     byId("btn-dismiss-nudge")?.addEventListener("click", () => {
@@ -852,14 +879,14 @@
     document.querySelectorAll("[data-del-id]").forEach((btn) => {
       btn.addEventListener("click", (e) => {
         e.stopPropagation();
-        if (!window.confirm("Delete this entry permanently?")) return;
+        if (!window.confirm(t("deleteConfirm"))) return;
         const type = btn.dataset.delType;
         const id = btn.dataset.delId;
         if (type === "dose") store.doses = store.doses.filter((d) => d.id !== id);
         else if (type === "checkin") store.checkIns = store.checkIns.filter((c) => c.id !== id);
         else if (type === "bp") store.bloodPressures = store.bloodPressures.filter((b) => b.id !== id);
         saveStore();
-        showToast("Entry deleted");
+        showToast(t("entryDeleted"));
         render();
       });
     });
@@ -912,7 +939,7 @@
         const dayNum = parseInt(btn.dataset.bpDay, 10);
         const result = C.toggleBpDay(store.settings.weeklyBpReminderDays, dayNum);
         if (result.blocked) {
-          showToast("At least 1 blood pressure reminder day per week is required");
+          showToast(t("bpMinOneToast"));
           return;
         }
         store.settings.weeklyBpReminderDays = result.days;
@@ -924,14 +951,24 @@
     byId("btn-weekly-bp-ics")?.addEventListener("click", () => {
       const ics = C.buildWeeklyBpIcs(store.settings.weeklyBpReminderDays);
       downloadFile(ics, "DexTrack_BP_Reminders.ics", "text/calendar");
-      showToast("BP calendar schedule downloaded");
+      showToast(t("icsBpToast"));
     });
 
     byId("btn-enable-web-notif")?.addEventListener("click", async () => {
       if (!("Notification" in window)) return;
       const res = await Notification.requestPermission();
-      showToast(res === "granted" ? "In-app notifications enabled" : "Notifications not granted");
+      showToast(res === "granted" ? t("webNotifGranted") : t("webNotifDenied"));
       render();
+    });
+
+    document.querySelectorAll("[data-lang-choice]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        store.settings.language = btn.dataset.langChoice === "nl" ? "nl" : "en";
+        saveStore();
+        applyThemeAndLang();
+        showToast(t("langToast"));
+        render();
+      });
     });
 
     byId("set-patient-name")?.addEventListener("input", (e) => {
@@ -955,7 +992,7 @@
     byId("btn-backup-json")?.addEventListener("click", () => {
       const stamp = new Date().toISOString().slice(0, 10);
       downloadFile(JSON.stringify(store, null, 2), `DexTrack_Backup_${stamp}.json`, "application/json");
-      showToast("Local JSON backup downloaded");
+      showToast(t("backupDownloaded"));
     });
 
     byId("btn-restore-json")?.addEventListener("click", () => {
@@ -979,10 +1016,11 @@
             settings: normalizeSettings(parsed.settings)
           };
           saveStore();
-          showToast("Backup restored successfully");
+          applyThemeAndLang();
+          showToast(t("backupRestored"));
           render();
         } catch (err) {
-          showToast(`Restore failed: ${err.message}`);
+          showToast(t("backupFailed", { msg: err.message }));
         }
       };
       reader.readAsText(file);
@@ -1017,54 +1055,61 @@
       const conflictHtml = conflict
         ? `
           <div class="warning-box">
-            <strong>Spacing notice:</strong> Only ${conflict.gapHours.toFixed(1)} hrs from ${C.formatMg(conflict.dose.doseMg)} at ${C.formatTime(conflict.dose.timestamp)} (guardrail: ${C.formatHoursCompact(store.settings.minSpacingHours)} hrs).
+            <strong>${esc(t("spacingNoticePrefix"))}</strong> ${esc(
+              t("spacingNoticeBody", {
+                gap: conflict.gapHours.toFixed(1),
+                mg: C.formatMg(conflict.dose.doseMg),
+                time: C.formatTime(conflict.dose.timestamp),
+                min: C.formatHoursCompact(store.settings.minSpacingHours)
+              })
+            )}
           </div>
         `
         : "";
 
       openSheet(
         `
-        <h2 class="sheet-title">${existing ? "Edit Dose" : "Log Dexamphetamine Dose"}</h2>
+        <h2 class="sheet-title">${esc(existing ? t("editDoseTitle") : t("logDoseTitle"))}</h2>
         ${conflictHtml}
 
         <div class="field">
-          <label class="field-label">Dosage (prescribed range: 2.5–7.5 mg)</label>
+          <label class="field-label">${esc(t("dosageLabel"))}</label>
           <div class="chip-row">
             ${C.QUICK_DOSES.map(
               (mg) => `<button type="button" class="chip ${!useCustom && selectedMg === mg ? "selected" : ""}" data-mg="${mg}">${C.formatMg(mg)}</button>`
             ).join("")}
-            <button type="button" class="chip ${useCustom ? "selected" : ""}" id="dose-custom-toggle">Custom</button>
+            <button type="button" class="chip ${useCustom ? "selected" : ""}" id="dose-custom-toggle">${esc(t("customChip"))}</button>
           </div>
           ${
             useCustom
-              ? `<input class="input" id="dose-custom-input" type="number" step="0.25" min="0.5" max="50" value="${selectedMg || ""}" placeholder="e.g. 3.75">`
+              ? `<input class="input" id="dose-custom-input" type="number" step="0.25" min="0.5" max="50" value="${selectedMg || ""}" placeholder="${esc(t("customDosePlaceholder"))}">`
               : ""
           }
         </div>
 
         <div class="field">
-          <label class="field-label" for="dose-dt">Time taken</label>
+          <label class="field-label" for="dose-dt">${esc(t("timeTakenLabel"))}</label>
           <input class="input" id="dose-dt" type="datetime-local" value="${C.toDatetimeLocalValue(ts)}">
           <div class="chip-row">
-            <button type="button" class="chip" data-offset="0">Now</button>
+            <button type="button" class="chip" data-offset="0">${esc(t("nowChip"))}</button>
             <button type="button" class="chip" data-offset="15">-15m</button>
             <button type="button" class="chip" data-offset="30">-30m</button>
-            <button type="button" class="chip" data-offset="60">-1h</button>
+            <button type="button" class="chip" data-offset="60">-1${I.getLang() === "nl" ? "u" : "h"}</button>
           </div>
         </div>
 
         <div class="field">
-          <label class="field-label">Food context (optional)</label>
+          <label class="field-label">${esc(t("foodContextLabel"))}</label>
           <div class="chip-row">
-            <button type="button" class="chip ${takenWithFood === true ? "selected" : ""}" data-food="yes">With food</button>
-            <button type="button" class="chip ${takenWithFood === false ? "selected" : ""}" data-food="no">Empty stomach</button>
+            <button type="button" class="chip ${takenWithFood === true ? "selected" : ""}" data-food="yes">${esc(t("withFoodTag"))}</button>
+            <button type="button" class="chip ${takenWithFood === false ? "selected" : ""}" data-food="no">${esc(t("emptyStomachTag"))}</button>
           </div>
         </div>
 
         <div class="toggle-row">
           <label for="dose-bedtime" style="cursor:pointer;flex:1;">
-            <div class="field-label">Bedtime dose</div>
-            <div class="field-hint">Allowed anytime when spaced ≥${C.formatHoursCompact(store.settings.minSpacingHours)}h</div>
+            <div class="field-label">${esc(t("bedtimeDoseTag"))}</div>
+            <div class="field-hint">${esc(t("bedtimeToggleHint", { min: C.formatHoursCompact(store.settings.minSpacingHours) }))}</div>
           </label>
           <label class="switch">
             <input type="checkbox" id="dose-bedtime" ${isBedtime ? "checked" : ""}>
@@ -1073,13 +1118,13 @@
         </div>
 
         <div class="field">
-          <label class="field-label" for="dose-notes">Notes (optional)</label>
-          <textarea class="textarea" id="dose-notes" placeholder="e.g. Took before focused work, felt calm beforehand…">${esc(notes)}</textarea>
+          <label class="field-label" for="dose-notes">${esc(t("notesOptionalLabel"))}</label>
+          <textarea class="textarea" id="dose-notes" placeholder="${esc(t("doseNotesPlaceholder"))}">${esc(notes)}</textarea>
         </div>
 
         <div class="grid-2">
-          <button type="button" class="btn btn-outline" id="sheet-cancel">Cancel</button>
-          <button type="button" class="btn btn-primary" id="sheet-save">${existing ? "Update Dose" : "Save Dose"}</button>
+          <button type="button" class="btn btn-outline" id="sheet-cancel">${esc(t("cancelBtn"))}</button>
+          <button type="button" class="btn btn-primary" id="sheet-save">${esc(existing ? t("updateDoseBtn") : t("saveDoseBtn"))}</button>
         </div>
         `,
         (sheet) => {
@@ -1126,20 +1171,25 @@
           sheet.querySelector("#sheet-cancel")?.addEventListener("click", closeSheet);
           sheet.querySelector("#sheet-save")?.addEventListener("click", () => {
             if (!Number.isFinite(selectedMg) || selectedMg <= 0 || selectedMg > 50) {
-              showToast("Enter a valid dosage in mg");
+              showToast(t("invalidDoseToast"));
               return;
             }
             const warnings = [];
             const c = C.findSpacingConflict(ts, store.doses, store.settings.minSpacingHours, existing?.id);
             if (c) {
               warnings.push(
-                `This is only ${c.gapHours.toFixed(1)} hrs from your ${C.formatMg(c.dose.doseMg)} dose at ${C.formatTime(c.dose.timestamp)} (guardrail: ${C.formatHoursCompact(store.settings.minSpacingHours)} hrs).`
+                t("earlyDoseWarn", {
+                  gap: c.gapHours.toFixed(1),
+                  mg: C.formatMg(c.dose.doseMg),
+                  time: C.formatTime(c.dose.timestamp),
+                  min: C.formatHoursCompact(store.settings.minSpacingHours)
+                })
               );
             }
             if (selectedMg < 2.5 || selectedMg > 7.5) {
-              warnings.push(`${C.formatMg(selectedMg)} is outside your usual 2.5–7.5 mg range.`);
+              warnings.push(t("outsideRangeWarn", { mg: C.formatMg(selectedMg) }));
             }
-            if (warnings.length && !window.confirm(`${warnings.join("\n\n")}\n\nLog anyway?`)) {
+            if (warnings.length && !window.confirm(`${warnings.join("\n\n")}\n\n${t("logAnywayConfirm")}`)) {
               return;
             }
 
@@ -1160,7 +1210,7 @@
             }
             saveStore();
             closeSheet();
-            showToast(existing ? "Dose updated" : `Logged ${C.formatMg(selectedMg)} dose`);
+            showToast(existing ? t("doseUpdatedToast") : t("doseLoggedToast", { mg: C.formatMg(selectedMg) }));
             render();
           });
         }
@@ -1188,12 +1238,12 @@
     let notes = existing ? existing.notes || "" : "";
 
     const metrics = [
-      ["focus", "Focus & Attention", "Scattered", "Sharp"],
-      ["executive", "Task Initiation / Follow-through", "Stuck", "Flowing"],
-      ["calm", "Calm / Quiet Mind", "Restless", "Calm"],
-      ["mood", "Mood & Emotional Balance", "Low / Edgy", "Steady / Good"],
-      ["energy", "Energy & Alertness", "Sluggish", "Alert"],
-      ["impulse", "Impulse Control / Urges", "Strong urges / FOMO", "Calm / Deliberate"]
+      ["focus", t("metricFocus"), t("metricFocusLow"), t("metricFocusHigh")],
+      ["executive", t("metricExec"), t("metricExecLow"), t("metricExecHigh")],
+      ["calm", t("metricCalm"), t("metricCalmLow"), t("metricCalmHigh")],
+      ["mood", t("metricMood"), t("metricMoodLow"), t("metricMoodHigh")],
+      ["energy", t("metricEnergy"), t("metricEnergyLow"), t("metricEnergyHigh")],
+      ["impulse", t("metricImpulse"), t("metricImpulseLow"), t("metricImpulseHigh")]
     ];
 
     function renderSheet() {
@@ -1201,7 +1251,7 @@
       const hrsSince = priorDose ? (ts - priorDose.timestamp) / 3600000 : null;
       const linkedBanner =
         priorDose && hrsSince >= 0 && hrsSince <= 12
-          ? `<div class="field-hint" style="color:var(--primary);font-weight:600;">Linked to ${C.formatMg(priorDose.doseMg)} dose (${hrsSince.toFixed(1)} hrs ago)</div>`
+          ? `<div class="field-hint" style="color:var(--primary);font-weight:600;">${esc(t("linkedDoseBanner", { mg: C.formatMg(priorDose.doseMg), hrs: hrsSince.toFixed(1) }))}</div>`
           : "";
 
       const allChips = [...new Set([...C.SIDE_EFFECTS, ...selectedEffects])];
@@ -1209,26 +1259,26 @@
       openSheet(
         `
         <div>
-          <h2 class="sheet-title">${existing ? "Edit Check-In" : "Symptoms & Side Effects"}</h2>
+          <h2 class="sheet-title">${esc(existing ? t("editCheckInTitle") : t("logCheckInTitle"))}</h2>
           ${linkedBanner}
         </div>
 
         <div class="field">
-          <label class="field-label" for="ci-dt">Check-in time</label>
+          <label class="field-label" for="ci-dt">${esc(t("checkInTimeLabel"))}</label>
           <input class="input" id="ci-dt" type="datetime-local" value="${C.toDatetimeLocalValue(ts)}">
           <div class="chip-row">
-            <button type="button" class="chip" data-ci-offset="0">Now</button>
+            <button type="button" class="chip" data-ci-offset="0">${esc(t("nowChip"))}</button>
             <button type="button" class="chip" data-ci-offset="15">-15m</button>
             <button type="button" class="chip" data-ci-offset="30">-30m</button>
-            <button type="button" class="chip" data-ci-offset="60">-1h</button>
+            <button type="button" class="chip" data-ci-offset="60">-1${I.getLang() === "nl" ? "u" : "h"}</button>
           </div>
         </div>
 
         <div class="field">
-          <label class="field-label">Effect strength / phase (optional)</label>
+          <label class="field-label">${esc(t("effectPhaseLabel"))}</label>
           <div class="chip-row">
             ${C.EFFECT_PHASES.map(
-              (ph) => `<button type="button" class="chip ${effectPhase === ph ? "selected" : ""}" data-ci-phase="${esc(ph)}">${esc(ph)}</button>`
+              (ph) => `<button type="button" class="chip ${effectPhase === ph ? "selected" : ""}" data-ci-phase="${esc(ph)}">${esc(tOpt(ph))}</button>`
             ).join("")}
           </div>
         </div>
@@ -1238,8 +1288,8 @@
             ([key, label, low, high]) => `
           <div class="rating-group">
             <div class="rating-header">
-              <span>${label}</span>
-              <span style="color:${scores[key] ? "var(--primary)" : "var(--text-muted)"};">${scores[key] ? `${scores[key]} / 5` : "Tap to rate"}</span>
+              <span>${esc(label)}</span>
+              <span style="color:${scores[key] ? "var(--primary)" : "var(--text-muted)"};">${scores[key] ? `${scores[key]} / 5` : esc(t("tapToRate"))}</span>
             </div>
             <div class="rating-pills">
               ${[1, 2, 3, 4, 5]
@@ -1248,25 +1298,25 @@
                 )
                 .join("")}
             </div>
-            <div class="rating-scale"><span>${low}</span><span>${high}</span></div>
+            <div class="rating-scale"><span>${esc(low)}</span><span>${esc(high)}</span></div>
           </div>
         `
           )
           .join("")}
 
         <div class="field">
-          <label class="field-label">Side effects (tap any you notice)</label>
+          <label class="field-label">${esc(t("sideEffectsLabel"))}</label>
           <div class="chip-row">
-            <button type="button" class="chip ${selectedEffects.length === 0 ? "selected" : ""}" id="ci-se-none">None</button>
+            <button type="button" class="chip ${selectedEffects.length === 0 ? "selected" : ""}" id="ci-se-none">${esc(t("noneChip"))}</button>
             ${allChips
               .map(
-                (se) => `<button type="button" class="chip ${selectedEffects.includes(se) ? "selected" : ""}" data-se="${esc(se)}">${esc(se)}</button>`
+                (se) => `<button type="button" class="chip ${selectedEffects.includes(se) ? "selected" : ""}" data-se="${esc(se)}">${esc(tOpt(se))}</button>`
               )
               .join("")}
           </div>
           <div style="display:flex;gap:8px;margin-top:4px;">
-            <input class="input" id="ci-custom-se" type="text" placeholder="Other side effect…">
-            <button type="button" class="btn btn-outline btn-sm" id="ci-add-se">Add</button>
+            <input class="input" id="ci-custom-se" type="text" placeholder="${esc(t("otherSideEffectPlaceholder"))}">
+            <button type="button" class="btn btn-outline btn-sm" id="ci-add-se">${esc(t("addBtn"))}</button>
           </div>
         </div>
 
@@ -1274,15 +1324,15 @@
           selectedEffects.length > 0
             ? `
           <div class="field">
-            <label class="field-label">Overall side effect severity</label>
+            <label class="field-label">${esc(t("severityLabel"))}</label>
             <div class="chip-row">
               ${[
-                [1, "Mild"],
-                [2, "Moderate"],
-                [3, "Severe"]
+                [1, tOpt("Mild")],
+                [2, tOpt("Moderate")],
+                [3, tOpt("Severe")]
               ]
                 .map(
-                  ([lvl, lbl]) => `<button type="button" class="chip ${severity === lvl ? "selected" : ""}" data-sev="${lvl}">${lbl}</button>`
+                  ([lvl, lbl]) => `<button type="button" class="chip ${severity === lvl ? "selected" : ""}" data-sev="${lvl}">${esc(lbl)}</button>`
                 )
                 .join("")}
             </div>
@@ -1292,26 +1342,26 @@
         }
 
         <div class="field">
-          <label class="field-label">External factors (optional)</label>
-          <span class="field-hint">Helps your doctor tell a weak dose from sleep, stress, or hydration dips.</span>
+          <label class="field-label">${esc(t("externalFactorsLabel"))}</label>
+          <span class="field-hint">${esc(t("externalFactorsHint"))}</span>
           <div class="chip-row">
             ${C.CHECKIN_CONTEXT_FACTORS.map(
-              (cf) => `<button type="button" class="chip ${selectedContext.includes(cf) ? "selected" : ""}" data-ci-ctx="${esc(cf)}">${esc(cf)}</button>`
+              (cf) => `<button type="button" class="chip ${selectedContext.includes(cf) ? "selected" : ""}" data-ci-ctx="${esc(cf)}">${esc(tOpt(cf))}</button>`
             ).join("")}
           </div>
           <div style="margin-top:4px;">
-            <input class="input" id="ci-sleep-hrs" type="number" step="0.5" min="0" max="24" inputmode="decimal" placeholder="Hours slept last night (optional, e.g. 7.5)" value="${esc(sleepHoursText)}">
+            <input class="input" id="ci-sleep-hrs" type="number" step="0.5" min="0" max="24" inputmode="decimal" placeholder="${esc(t("sleepPlaceholder"))}" value="${esc(sleepHoursText)}">
           </div>
         </div>
 
         <div class="field">
-          <label class="field-label" for="ci-notes">Notes (optional)</label>
-          <textarea class="textarea" id="ci-notes" placeholder="e.g. Smooth onset, urges quiet all afternoon, noticed mild jaw tension…">${esc(notes)}</textarea>
+          <label class="field-label" for="ci-notes">${esc(t("notesOptionalLabel"))}</label>
+          <textarea class="textarea" id="ci-notes" placeholder="${esc(t("checkInNotesPlaceholder"))}">${esc(notes)}</textarea>
         </div>
 
         <div class="grid-2">
-          <button type="button" class="btn btn-outline" id="sheet-cancel">Cancel</button>
-          <button type="button" class="btn btn-primary" id="sheet-save">${existing ? "Update" : "Save Check-In"}</button>
+          <button type="button" class="btn btn-outline" id="sheet-cancel">${esc(t("cancelBtn"))}</button>
+          <button type="button" class="btn btn-primary" id="sheet-save">${esc(existing ? t("updateBtn") : t("saveCheckInBtn"))}</button>
         </div>
         `,
         (sheet) => {
@@ -1396,7 +1446,7 @@
             const validHrs = hrs != null && hrs >= 0 && hrs <= 12 ? hrs : null;
             const parsedSleep = sleepHoursText.trim() === "" ? null : parseFloat(sleepHoursText);
             if (parsedSleep != null && (!Number.isFinite(parsedSleep) || parsedSleep < 0 || parsedSleep > 24)) {
-              showToast("Enter valid hours slept (0–24) or leave blank");
+              showToast(t("invalidSleepToast"));
               return;
             }
 
@@ -1425,7 +1475,7 @@
             }
             saveStore();
             closeSheet();
-            showToast(existing ? "Check-in updated" : "Check-in saved");
+            showToast(existing ? t("checkInUpdatedToast") : t("checkInSavedToast"));
             render();
           });
         }
@@ -1452,66 +1502,64 @@
       openSheet(
         `
         <div class="entry-top">
-          <h2 class="sheet-title">${existing ? "Edit Blood Pressure" : "Log Blood Pressure"}</h2>
-          ${cat ? `<span class="badge badge-${cat.tone}" id="bp-live-badge">${esc(cat.label)}</span>` : `<span id="bp-live-badge"></span>`}
+          <h2 class="sheet-title">${esc(existing ? t("editBpTitle") : t("logBpTitle"))}</h2>
+          ${cat ? `<span class="badge badge-${cat.tone}" id="bp-live-badge">${esc(tOpt(cat.label))}</span>` : `<span id="bp-live-badge"></span>`}
         </div>
 
         <div class="grid-2">
           <div class="field">
-            <label class="field-label" for="bp-sys">Systolic (mmHg)</label>
+            <label class="field-label" for="bp-sys">${esc(t("systolicLabel"))}</label>
             <input class="input" id="bp-sys" type="number" inputmode="numeric" min="60" max="260" placeholder="118" value="${esc(sys)}">
           </div>
           <div class="field">
-            <label class="field-label" for="bp-dia">Diastolic (mmHg)</label>
+            <label class="field-label" for="bp-dia">${esc(t("diastolicLabel"))}</label>
             <input class="input" id="bp-dia" type="number" inputmode="numeric" min="35" max="160" placeholder="76" value="${esc(dia)}">
           </div>
         </div>
 
         <div class="field">
-          <label class="field-label" for="bp-pulse">Pulse / Heart Rate (bpm, optional)</label>
+          <label class="field-label" for="bp-pulse">${esc(t("pulseLabel"))}</label>
           <input class="input" id="bp-pulse" type="number" inputmode="numeric" min="30" max="230" placeholder="72" value="${esc(pulse)}">
         </div>
 
         <div class="field">
-          <label class="field-label" for="bp-dt">Measurement time</label>
+          <label class="field-label" for="bp-dt">${esc(t("bpTimeLabel"))}</label>
           <input class="input" id="bp-dt" type="datetime-local" value="${C.toDatetimeLocalValue(ts)}">
           <div class="chip-row">
-            <button type="button" class="chip" data-bp-offset="0">Now</button>
+            <button type="button" class="chip" data-bp-offset="0">${esc(t("nowChip"))}</button>
             <button type="button" class="chip" data-bp-offset="15">-15m</button>
             <button type="button" class="chip" data-bp-offset="30">-30m</button>
           </div>
         </div>
 
         <div class="field">
-          <label class="field-label">Context</label>
+          <label class="field-label">${esc(t("contextLabel"))}</label>
           <div class="chip-row">
             ${C.BP_CONTEXTS.map(
-              (ctx) => `<button type="button" class="chip ${context === ctx ? "selected" : ""}" data-bp-ctx="${esc(ctx)}">${esc(ctx)}</button>`
+              (ctx) => `<button type="button" class="chip ${context === ctx ? "selected" : ""}" data-bp-ctx="${esc(ctx)}">${esc(tOpt(ctx))}</button>`
             ).join("")}
           </div>
         </div>
 
         <div class="field">
-          <label class="field-label">Arm</label>
+          <label class="field-label">${esc(t("armLabel"))}</label>
           <div class="chip-row">
             ${C.BP_ARMS.map(
-              (a) => `<button type="button" class="chip ${arm === a ? "selected" : ""}" data-bp-arm="${a}">${a} arm</button>`
+              (a) => `<button type="button" class="chip ${arm === a ? "selected" : ""}" data-bp-arm="${a}">${esc(t("armSuffix", { arm: tOpt(a) }))}</button>`
             ).join("")}
           </div>
         </div>
 
         <div class="field">
-          <label class="field-label" for="bp-notes">Notes (optional)</label>
-          <textarea class="textarea" id="bp-notes" placeholder="e.g. Rested 5 minutes seated, after morning coffee…">${esc(notes)}</textarea>
+          <label class="field-label" for="bp-notes">${esc(t("notesOptionalLabel"))}</label>
+          <textarea class="textarea" id="bp-notes" placeholder="${esc(t("bpNotesPlaceholder"))}">${esc(notes)}</textarea>
         </div>
 
-        <p class="field-hint" style="margin:0;">
-          Rest seated 5 minutes with feet flat and arm supported at heart level. Categories are informational — share trends with your doctor.
-        </p>
+        <p class="field-hint" style="margin:0;">${esc(t("bpDisclaimer"))}</p>
 
         <div class="grid-2">
-          <button type="button" class="btn btn-outline" id="sheet-cancel">Cancel</button>
-          <button type="button" class="btn btn-primary" id="sheet-save">${existing ? "Update" : "Save Reading"}</button>
+          <button type="button" class="btn btn-outline" id="sheet-cancel">${esc(t("cancelBtn"))}</button>
+          <button type="button" class="btn btn-primary" id="sheet-save">${esc(existing ? t("updateBtn") : t("saveReadingBtn"))}</button>
         </div>
         `,
         (sheet) => {
@@ -1523,7 +1571,7 @@
             if (Number.isFinite(sn) && Number.isFinite(dn) && sn > dn) {
               const c = C.classifyBP(sn, dn);
               badge.className = `badge badge-${c.tone}`;
-              badge.textContent = c.label;
+              badge.textContent = tOpt(c.label);
             } else {
               badge.className = "";
               badge.textContent = "";
@@ -1572,11 +1620,11 @@
             const dn = parseInt(dia, 10);
             const pn = pulse.trim() === "" ? null : parseInt(pulse, 10);
             if (!Number.isFinite(sn) || !Number.isFinite(dn) || sn < 60 || sn > 260 || dn < 35 || dn > 160 || sn <= dn) {
-              showToast("Enter valid systolic & diastolic readings (systolic > diastolic)");
+              showToast(t("invalidBpToast"));
               return;
             }
             if (pn != null && (!Number.isFinite(pn) || pn < 30 || pn > 230)) {
-              showToast("Enter a valid pulse (30–230 bpm) or leave blank");
+              showToast(t("invalidPulseToast"));
               return;
             }
 
@@ -1602,7 +1650,7 @@
             }
             saveStore();
             closeSheet();
-            showToast(`Saved blood pressure (${sn}/${dn})`);
+            showToast(t("bpSavedToast", { sys: sn, dia: dn }));
             render();
           });
         }
@@ -1639,17 +1687,17 @@
       const file = new File([csv], filename, { type: "text/csv" });
       if (navigator.canShare && navigator.canShare({ files: [file] })) {
         await navigator.share({
-          title: "Dexamphetamine Tracking Data (CSV)",
+          title: t("pdfTitle"),
           files: [file]
         });
         return;
       }
     } catch (_err) {
-      // User canceled share or unsupported; fall back to direct download
+      // Fall back to download
     }
 
     downloadFile(csv, filename, "text/csv;charset=utf-8");
-    showToast(`Downloaded ${filename}`);
+    showToast(t("csvDownloadedToast", { file: filename }));
   }
 
   function exportDoctorPdf() {
@@ -1662,18 +1710,18 @@
 
     const doseBreakdown = summary.doseCounts.length
       ? summary.doseCounts.map(([mg, cnt]) => `${C.formatMg(mg)}: ${cnt}`).join(" • ")
-      : "No doses logged";
+      : t("pdfNoDoses");
 
     const topSe = summary.sideEffectFrequencies.length
-      ? "Top side effects: " + summary.sideEffectFrequencies.slice(0, 3).map(([k, v]) => `${k} (${v})`).join(", ")
-      : `No side effects reported in ${summary.totalCheckIns} check-ins`;
+      ? `${t("pdfTopSe")}: ` + summary.sideEffectFrequencies.slice(0, 3).map(([k, v]) => `${tOpt(k)} (${v})`).join(", ")
+      : t("pdfNoSeReported", { n: summary.totalCheckIns });
 
     const symptomAvgLine = [
-      summary.avgFocus != null ? `Focus ${summary.avgFocus.toFixed(1)}` : null,
-      summary.avgCalm != null ? `Calm ${summary.avgCalm.toFixed(1)}` : null,
-      summary.avgImpulse != null ? `Impulse ${summary.avgImpulse.toFixed(1)}` : null,
-      summary.avgMood != null ? `Mood ${summary.avgMood.toFixed(1)}` : null
-    ].filter(Boolean).join(" / ") || `${summary.totalCheckIns} check-ins`;
+      summary.avgFocus != null ? `${t("shortFocus")} ${summary.avgFocus.toFixed(1)}` : null,
+      summary.avgCalm != null ? `${t("shortCalm")} ${summary.avgCalm.toFixed(1)}` : null,
+      summary.avgImpulse != null ? `${t("shortImpulse")} ${summary.avgImpulse.toFixed(1)}` : null,
+      summary.avgMood != null ? `${t("shortMood")} ${summary.avgMood.toFixed(1)}` : null
+    ].filter(Boolean).join(" / ") || `${summary.totalCheckIns} ${t("checkInWordMany")}`;
 
     const spacingByDoseId = new Map();
     for (let i = 1; i < doses.length; i++) {
@@ -1683,36 +1731,38 @@
     const chrono = [
       ...doses.map((d) => {
         const gap = spacingByDoseId.get(d.id);
-        const gapTxt = gap == null ? "First" : gap <= 24 ? `+${gap.toFixed(1)}h gap` : ">24h gap";
+        const gapTxt = gap == null ? t("pdfFirstGap") : gap <= 24 ? t("pdfGap", { h: gap.toFixed(1) }) : t("pdfGapOver24");
         const tags = [];
-        if (d.isBedtimeDose) tags.push("Bedtime dose");
-        if (d.takenWithFood === true) tags.push("With food");
-        if (d.takenWithFood === false) tags.push("Empty stomach");
+        if (d.isBedtimeDose) tags.push(t("bedtimeDoseTag"));
+        if (d.takenWithFood === true) tags.push(t("withFoodTag"));
+        if (d.takenWithFood === false) tags.push(t("emptyStomachTag"));
         if (d.notes) tags.push(d.notes);
-        return { ts: d.timestamp, type: "DOSE", primary: C.formatMg(d.doseMg), timing: gapTxt, details: tags.join(" • ") || "—" };
+        return { ts: d.timestamp, type: t("pdfTypeDose"), primary: C.formatMg(d.doseMg), timing: gapTxt, details: tags.join(" • ") || "—" };
       }),
       ...checkIns.map((c) => {
         const sc = [
-          c.focus != null ? `Foc:${c.focus}` : null,
-          c.executive != null ? `Exec:${c.executive}` : null,
-          c.calm != null ? `Calm:${c.calm}` : null,
-          c.mood != null ? `Mood:${c.mood}` : null,
-          c.energy != null ? `Eng:${c.energy}` : null,
-          c.impulse != null ? `Imp:${c.impulse}` : null
+          c.focus != null ? `${t("shortFocus")}:${c.focus}` : null,
+          c.executive != null ? `${t("shortExec")}:${c.executive}` : null,
+          c.calm != null ? `${t("shortCalm")}:${c.calm}` : null,
+          c.mood != null ? `${t("shortMood")}:${c.mood}` : null,
+          c.energy != null ? `${t("shortEnergy")}:${c.energy}` : null,
+          c.impulse != null ? `${t("shortImpulse")}:${c.impulse}` : null
         ].filter(Boolean).join(" ");
         const se = c.sideEffects || [];
-        const seTxt = se.length ? `Side effects (${C.severityLabel(c.severity)}): ${se.join(", ")}` : "Side effects: None";
+        const seTxt = se.length
+          ? `${t("sideEffectsPrefix")} (${tOpt(C.severityLabel(c.severity))}): ${se.map(tOpt).join(", ")}`
+          : `${t("sideEffectsPrefix")}: ${t("noneChip")}`;
         const ctxList = [
-          ...(c.contextFactors || []),
-          c.sleepHours != null ? `${c.sleepHours}h sleep` : null
+          ...(c.contextFactors || []).map(tOpt),
+          c.sleepHours != null ? t("sleepHoursTag", { h: c.sleepHours }) : null
         ].filter(Boolean);
-        const ctxTxt = ctxList.length ? `Context: ${ctxList.join(", ")}` : "";
-        const phaseTxt = c.effectPhase ? `Phase: ${c.effectPhase}` : "";
+        const ctxTxt = ctxList.length ? `${t("contextPrefix")}: ${ctxList.join(", ")}` : "";
+        const phaseTxt = c.effectPhase ? `${t("pdfPhasePrefix")}: ${tOpt(c.effectPhase)}` : "";
         return {
           ts: c.timestamp,
-          type: "CHECK-IN",
-          primary: sc || "Check-in",
-          timing: c.hoursSinceLastDose != null ? `+${c.hoursSinceLastDose.toFixed(1)}h post` : "Baseline",
+          type: t("pdfTypeCheckIn"),
+          primary: sc || t("checkInTitle"),
+          timing: c.hoursSinceLastDose != null ? t("pdfPostShort", { h: c.hoursSinceLastDose.toFixed(1) }) : t("pdfBaseline"),
           details: [phaseTxt, seTxt, ctxTxt, c.notes].filter(Boolean).join(" • ")
         };
       })
@@ -1723,31 +1773,31 @@
     const container = document.getElementById("print-report");
     container.innerHTML = `
       <div class="pr-header">
-        <h1>Dexamphetamine Medication & Health Report</h1>
-        <p>Period: ${esc(C.formatDate(summary.rangeStartMs))} – ${esc(C.formatDate(summary.rangeEndMs))}${s.patientName ? `   |   Patient: ${esc(s.patientName)}` : ""}</p>
-        <p>Regimen: ${esc(s.prescriberNote)}   |   Generated: ${esc(C.formatDate(Date.now()))}</p>
+        <h1>${esc(t("pdfTitle"))}</h1>
+        <p>${esc(t("pdfPeriod"))}: ${esc(C.formatDate(summary.rangeStartMs))} – ${esc(C.formatDate(summary.rangeEndMs))}${s.patientName ? `   |   ${esc(t("pdfPatient"))}: ${esc(s.patientName)}` : ""}</p>
+        <p>${esc(t("pdfRegimen"))}: ${esc(s.prescriberNote)}   |   ${esc(t("pdfGenerated"))}: ${esc(C.formatDate(Date.now()))}</p>
       </div>
 
       <div class="pr-section">
-        <h2>1. Clinical Summary</h2>
+        <h2>${esc(t("pdfSec1"))}</h2>
         <div class="pr-grid">
           <div class="pr-card">
-            <div class="pr-card-k">Dosage Overview</div>
-            <div class="pr-card-v">${summary.totalDoses} doses (${summary.avgDailyMg != null ? `${summary.avgDailyMg.toFixed(1)} mg/day` : "—"})</div>
+            <div class="pr-card-k">${esc(t("pdfCardDosage"))}</div>
+            <div class="pr-card-v">${summary.totalDoses} ${esc(summary.totalDoses === 1 ? t("doseWordOne") : t("doseWordMany"))} (${summary.avgDailyMg != null ? `${summary.avgDailyMg.toFixed(1)} mg/${I.getLang() === "nl" ? "dag" : "day"}` : "—"})</div>
             <div class="pr-card-s">${esc(doseBreakdown)}</div>
           </div>
           <div class="pr-card">
-            <div class="pr-card-k">Dose Spacing</div>
-            <div class="pr-card-v">${summary.avgSpacingHours != null ? `Avg ${summary.avgSpacingHours.toFixed(1)} hrs` : "—"}</div>
-            <div class="pr-card-s">${summary.minSpacingHours != null ? `Shortest gap: ${summary.minSpacingHours.toFixed(1)} hrs` : "Target spacing: 3–5 hrs"}${summary.bedtimeDoseCount ? ` • ${summary.bedtimeDoseCount} bedtime` : ""}</div>
+            <div class="pr-card-k">${esc(t("pdfCardSpacing"))}</div>
+            <div class="pr-card-v">${summary.avgSpacingHours != null ? esc(t("pdfAvgHrs", { h: summary.avgSpacingHours.toFixed(1) })) : "—"}</div>
+            <div class="pr-card-s">${summary.minSpacingHours != null ? esc(t("pdfShortestGap", { h: summary.minSpacingHours.toFixed(1) })) : esc(t("pdfTargetSpacing"))}${summary.bedtimeDoseCount ? ` • ${esc(t("pdfBedtimeCount", { n: summary.bedtimeDoseCount }))}` : ""}</div>
           </div>
           <div class="pr-card">
-            <div class="pr-card-k">Blood Pressure & Pulse</div>
-            <div class="pr-card-v">${summary.avgSystolic != null ? `${summary.avgSystolic}/${summary.avgDiastolic} mmHg` : "No readings"}</div>
-            <div class="pr-card-s">${summary.totalBpReadings} readings${summary.avgPulse != null ? ` • Avg pulse ${summary.avgPulse} bpm` : ""} • Weekly goal: ${summary.weeksMeetingGoal}/${summary.weeksCovered} wks</div>
+            <div class="pr-card-k">${esc(t("pdfCardBp"))}</div>
+            <div class="pr-card-v">${summary.avgSystolic != null ? `${summary.avgSystolic}/${summary.avgDiastolic} mmHg` : esc(t("pdfNoReadings"))}</div>
+            <div class="pr-card-s">${summary.totalBpReadings} ${esc(summary.totalBpReadings === 1 ? t("readingWordOne") : t("readingWordMany"))}${summary.avgPulse != null ? ` • ${esc(t("pdfAvgPulse", { p: summary.avgPulse }))}` : ""} • ${esc(t("pdfWeeklyGoal", { met: summary.weeksMeetingGoal, total: summary.weeksCovered }))}</div>
           </div>
           <div class="pr-card">
-            <div class="pr-card-k">Symptoms (1–5) & Side Effects</div>
+            <div class="pr-card-k">${esc(t("pdfCardSymptoms"))}</div>
             <div class="pr-card-v">${esc(symptomAvgLine)}</div>
             <div class="pr-card-s">${esc(topSe)}</div>
           </div>
@@ -1758,10 +1808,19 @@
         summary.doseInsights.length
           ? `
         <div class="pr-section">
-          <h2>2. Dose-Response Comparison (by Dosage)</h2>
+          <h2>${esc(t("pdfSec2"))}</h2>
           <table class="pr-table">
             <thead>
-              <tr><th>Dose</th><th>Count</th><th>Focus</th><th>Exec</th><th>Calm</th><th>Impulse</th><th>Mood</th><th>Most Reported Side Effects</th></tr>
+              <tr>
+                <th>${esc(t("pdfThDose"))}</th>
+                <th>${esc(t("pdfThCount"))}</th>
+                <th>${esc(t("shortFocus"))}</th>
+                <th>${esc(t("shortExec"))}</th>
+                <th>${esc(t("shortCalm"))}</th>
+                <th>${esc(t("shortImpulse"))}</th>
+                <th>${esc(t("shortMood"))}</th>
+                <th>${esc(t("pdfThMostSe"))}</th>
+              </tr>
             </thead>
             <tbody>
               ${summary.doseInsights
@@ -1775,7 +1834,7 @@
                   <td>${b.avgCalm != null ? `${b.avgCalm.toFixed(1)}/5` : "—"}</td>
                   <td>${b.avgImpulse != null ? `${b.avgImpulse.toFixed(1)}/5` : "—"}</td>
                   <td>${b.avgMood != null ? `${b.avgMood.toFixed(1)}/5` : "—"}</td>
-                  <td>${b.topSideEffects.length ? esc(b.topSideEffects.map(([k, v]) => `${k} (${v})`).join(", ")) : "None reported"}</td>
+                  <td>${b.topSideEffects.length ? esc(b.topSideEffects.map(([k, v]) => `${tOpt(k)} (${v})`).join(", ")) : esc(t("pdfNoneReported"))}</td>
                 </tr>
               `
                 )
@@ -1788,28 +1847,35 @@
       }
 
       <div class="pr-section">
-        <h2>3. Blood Pressure & Heart Rate Log</h2>
+        <h2>${esc(t("pdfSec3"))}</h2>
         ${bpChartSvg ? `<div style="margin-bottom:8px;">${bpChartSvg}</div>` : ""}
         ${
           bps.length === 0
-            ? `<p style="color:#475569;font-size:9pt;">No blood pressure readings recorded during this period.</p>`
+            ? `<p style="color:#475569;font-size:9pt;">${esc(t("pdfNoBpPeriod"))}</p>`
             : `
           <table class="pr-table">
             <thead>
-              <tr><th>Date / Time</th><th>BP (mmHg)</th><th>Pulse</th><th>Category</th><th>Post-Dose</th><th>Context & Notes</th></tr>
+              <tr>
+                <th>${esc(t("pdfThDateTime"))}</th>
+                <th>${esc(t("pdfThBp"))}</th>
+                <th>${esc(t("pdfThPulse"))}</th>
+                <th>${esc(t("pdfThCategory"))}</th>
+                <th>${esc(t("pdfThPostDose"))}</th>
+                <th>${esc(t("pdfThContextNotes"))}</th>
+              </tr>
             </thead>
             <tbody>
               ${bps
                 .map((b) => {
-                  const cat = C.classifyBP(b.systolic, b.diastolic).short;
+                  const cat = tOpt(C.classifyBP(b.systolic, b.diastolic).short);
                   return `
                     <tr>
                       <td>${esc(C.formatDateTime(b.timestamp))}</td>
                       <td><strong>${b.systolic}/${b.diastolic}</strong></td>
                       <td>${b.pulse != null ? `${b.pulse} bpm` : "—"}</td>
                       <td>${esc(cat)}</td>
-                      <td>${b.hoursSinceLastDose != null ? `+${b.hoursSinceLastDose.toFixed(1)}h` : "—"}</td>
-                      <td>${esc([`${b.context} (${b.arm})`, b.notes].filter(Boolean).join(" • "))}</td>
+                      <td>${b.hoursSinceLastDose != null ? `+${b.hoursSinceLastDose.toFixed(1)}${I.getLang() === "nl" ? "u" : "h"}` : "—"}</td>
+                      <td>${esc([`${tOpt(b.context)} (${tOpt(b.arm)})`, b.notes].filter(Boolean).join(" • "))}</td>
                     </tr>
                   `;
                 })
@@ -1821,14 +1887,20 @@
       </div>
 
       <div class="pr-section">
-        <h2>4. Chronological Dose, Symptom & Side-Effect Log</h2>
+        <h2>${esc(t("pdfSec4"))}</h2>
         ${
           chrono.length === 0
-            ? `<p style="color:#475569;font-size:9pt;">No medication doses or check-ins recorded during this period.</p>`
+            ? `<p style="color:#475569;font-size:9pt;">${esc(t("pdfNoLogPeriod"))}</p>`
             : `
           <table class="pr-table">
             <thead>
-              <tr><th>Date / Time</th><th>Type</th><th>Dose / Ratings</th><th>Timing</th><th>Side Effects & Notes</th></tr>
+              <tr>
+                <th>${esc(t("pdfThDateTime"))}</th>
+                <th>${esc(t("pdfThType"))}</th>
+                <th>${esc(t("pdfThDoseRatings"))}</th>
+                <th>${esc(t("pdfThTiming"))}</th>
+                <th>${esc(t("pdfThSeNotes"))}</th>
+              </tr>
             </thead>
             <tbody>
               ${chrono
@@ -1850,9 +1922,7 @@
         }
       </div>
 
-      <div class="pr-footer">
-        DexTrack — Self-tracked patient medication & blood pressure log for clinical review
-      </div>
+      <div class="pr-footer">${esc(t("pdfFooter"))}</div>
     `;
 
     window.print();
@@ -1862,43 +1932,37 @@
     const baseUrl = window.location.origin + window.location.pathname;
     openSheet(
       `
-      <h2 class="sheet-title">Add Button &amp; Shortcuts to Home Screen</h2>
+      <h2 class="sheet-title">${esc(t("shortcutSheetTitle"))}</h2>
 
       ${
         deferredInstallPrompt
-          ? `<button type="button" class="btn btn-primary" id="sheet-install-now">Install DexTrack App Icon Now</button>`
+          ? `<button type="button" class="btn btn-primary" id="sheet-install-now">${esc(t("installNowBtn"))}</button>`
           : ""
       }
 
       <div class="kv-list" style="gap:10px;">
         <div>
-          <strong>1. Main DexTrack Button (Home Screen Icon)</strong>
-          <div class="field-hint" style="margin-top:2px;">
-            In Chrome, tap the <strong>⋮</strong> menu (top-right) → <strong>Add to Home screen</strong> → choose <strong>Install</strong> (or <strong>Create shortcut</strong> if your company policy restricts full install).
-          </div>
+          <strong>${esc(t("shortcutStep1Title"))}</strong>
+          <div class="field-hint" style="margin-top:2px;">${t("shortcutStep1Body")}</div>
         </div>
         <div>
-          <strong>2. 1-Tap Quick-Action Buttons (Log Dose / Check-In / BP)</strong>
-          <div class="field-hint" style="margin-top:2px;">
-            After installing, <strong>long-press the DexTrack icon</strong> on your Home Screen to see <strong>Log Dose</strong>, <strong>Check-In</strong>, and <strong>Log BP</strong>. Touch &amp; drag any of them onto your Home Screen as its own 1-tap button!
-          </div>
+          <strong>${esc(t("shortcutStep2Title"))}</strong>
+          <div class="field-hint" style="margin-top:2px;">${t("shortcutStep2Body")}</div>
         </div>
         <div>
-          <strong>3. Alternative: Direct Shortcut Links</strong>
-          <div class="field-hint" style="margin-top:2px;">
-            If you used "Create shortcut", tap a link below, then use Chrome <strong>⋮ → Add to Home screen → Create shortcut</strong> to pin a dedicated 1-tap button:
-          </div>
+          <strong>${esc(t("shortcutStep3Title"))}</strong>
+          <div class="field-hint" style="margin-top:2px;">${t("shortcutStep3Body")}</div>
           <div class="chip-row" style="margin-top:8px;">
-            <a class="chip" style="text-decoration:none;" href="${esc(baseUrl)}?action=dose">+ Log Dose URL</a>
-            <a class="chip" style="text-decoration:none;" href="${esc(baseUrl)}?action=checkin">Check-In URL</a>
-            <a class="chip" style="text-decoration:none;" href="${esc(baseUrl)}?action=bp">Log BP URL</a>
+            <a class="chip" style="text-decoration:none;" href="${esc(baseUrl)}?action=dose">${esc(t("shortcutLinkDose"))}</a>
+            <a class="chip" style="text-decoration:none;" href="${esc(baseUrl)}?action=checkin">${esc(t("shortcutLinkCheckIn"))}</a>
+            <a class="chip" style="text-decoration:none;" href="${esc(baseUrl)}?action=bp">${esc(t("shortcutLinkBp"))}</a>
           </div>
         </div>
       </div>
 
       <div class="grid-2">
-        <button type="button" class="btn btn-outline" id="sheet-hide-banner">Hide Top Banner</button>
-        <button type="button" class="btn btn-primary" id="sheet-close-guide">Done</button>
+        <button type="button" class="btn btn-outline" id="sheet-hide-banner">${esc(t("hideBannerBtn"))}</button>
+        <button type="button" class="btn btn-primary" id="sheet-close-guide">${esc(t("doneBtn"))}</button>
       </div>
       `,
       (sheet) => {
@@ -1909,7 +1973,7 @@
           if (choice.outcome === "accepted") {
             deferredInstallPrompt = null;
             closeSheet();
-            showToast("Installing DexTrack to Home Screen…");
+            showToast(t("installingToast"));
             render();
           }
         });
@@ -1926,19 +1990,16 @@
   // ---- Init ----
 
   function init() {
-    // Register offline Service Worker
     if ("serviceWorker" in navigator) {
       navigator.serviceWorker.register("./sw.js").catch(() => {});
     }
 
-    // Capture Android Chrome PWA install prompt
     window.addEventListener("beforeinstallprompt", (e) => {
       e.preventDefault();
       deferredInstallPrompt = e;
       render();
     });
 
-    // Bottom navigation
     document.querySelectorAll(".nav-item").forEach((btn) => {
       btn.addEventListener("click", () => {
         activeTab = btn.dataset.tab;
@@ -1947,23 +2008,31 @@
       });
     });
 
-    // Theme quick toggle button in top bar
+    // Topbar 1-tap EN / NL switcher
+    document.getElementById("btn-lang-toggle")?.addEventListener("click", () => {
+      store.settings.language = store.settings.language === "nl" ? "en" : "nl";
+      saveStore();
+      applyThemeAndLang();
+      showToast(t("langToast"));
+      render();
+    });
+
+    // Theme quick toggle
     document.getElementById("btn-theme-toggle")?.addEventListener("click", () => {
       const order = ["auto", "light", "dark"];
       const next = order[(order.indexOf(store.settings.theme || "auto") + 1) % order.length];
       store.settings.theme = next;
       saveStore();
-      applyTheme();
-      showToast(`Theme: ${next}`);
+      applyThemeAndLang();
+      const themeNames = { auto: t("themeAuto"), light: t("themeLight"), dark: t("themeDark") };
+      showToast(t("themeToast", { theme: themeNames[next] || next }));
       if (activeTab === "report") render();
     });
 
-    // Close modal when tapping backdrop
     document.getElementById("modal-backdrop")?.addEventListener("click", (e) => {
       if (e.target.id === "modal-backdrop") closeSheet();
     });
 
-    // Handle PWA shortcut actions (?action=dose|checkin|bp)
     const params = new URLSearchParams(window.location.search);
     const action = params.get("action");
 
@@ -1982,7 +2051,6 @@
       window.history.replaceState(null, "", window.location.pathname);
     }
 
-    // Keep live spacing countdown updated every 30s
     setInterval(() => {
       if (activeTab === "today") render();
     }, 30000);

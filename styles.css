@@ -176,6 +176,28 @@ button, input, textarea, select {
   color: var(--text);
 }
 
+.lang-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  height: 38px;
+  padding: 0 10px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--primary);
+  font-size: 0.78rem;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+
+.lang-btn:hover {
+  background: var(--surface-subtle);
+}
+
 .main-content {
   padding: 16px;
   display: flex;

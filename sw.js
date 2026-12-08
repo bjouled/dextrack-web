@@ -1,8 +1,9 @@
-const CACHE_NAME = "dextrack-pwa-v1.0.3";
+const CACHE_NAME = "dextrack-pwa-v1.0.4";
 const APP_ASSETS = [
   "./",
   "./index.html",
   "./styles.css",
+  "./i18n.js",
   "./clinical.js",
   "./app.js",
   "./manifest.webmanifest",
