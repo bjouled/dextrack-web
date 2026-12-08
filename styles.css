@@ -229,6 +229,38 @@ button, input, textarea, select {
   background: var(--rose-soft);
 }
 
+.btn-danger {
+  background: var(--rose);
+  color: #ffffff;
+}
+
+.btn-danger:hover:not(:disabled) {
+  opacity: 0.92;
+}
+
+.confirm-check-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 13px;
+  border-radius: 12px;
+  border: 1px solid color-mix(in srgb, var(--rose) 35%, var(--border));
+  background: var(--rose-soft);
+  color: var(--rose-soft-text);
+  font-size: 0.85rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.confirm-check-row input[type="checkbox"] {
+  width: 20px;
+  height: 20px;
+  margin-top: 1px;
+  flex-shrink: 0;
+  accent-color: var(--rose);
+  cursor: pointer;
+}
+
 .privacy-hero {
   display: flex;
   align-items: center;

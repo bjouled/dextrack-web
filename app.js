@@ -2047,8 +2047,57 @@
           triggerJsonRestore();
         });
         sheet.querySelector("#sheet-privacy-erase")?.addEventListener("click", () => {
-          if (!window.confirm(t("deleteAllConfirm1"))) return;
-          if (!window.confirm(t("deleteAllConfirm2"))) return;
+          openEraseConfirmSheet();
+        });
+        sheet.querySelector("#sheet-privacy-close")?.addEventListener("click", closeSheet);
+      }
+    );
+  }
+
+  function openEraseConfirmSheet() {
+    const summaryStr = t("privacyStoredSummary", {
+      doses: store.doses.length,
+      checkIns: store.checkIns.length,
+      bp: store.bloodPressures.length
+    });
+
+    openSheet(
+      `
+      <h2 class="sheet-title" style="color:var(--rose);">${esc(t("eraseConfirmTitle"))}</h2>
+      <p class="field-hint" style="margin:0;color:var(--text);font-size:0.9rem;">
+        ${esc(t("eraseConfirmBody", { summary: summaryStr }))}
+      </p>
+
+      <button type="button" class="btn btn-outline btn-sm" id="sheet-erase-backup-first">${esc(t("eraseBackupFirstBtn"))}</button>
+
+      <label class="confirm-check-row" for="erase-confirm-checkbox">
+        <input type="checkbox" id="erase-confirm-checkbox">
+        <span>${esc(t("eraseCheckboxLabel"))}</span>
+      </label>
+
+      <div class="grid-2">
+        <button type="button" class="btn btn-outline" id="sheet-erase-cancel">${esc(t("cancelBtn"))}</button>
+        <button type="button" class="btn btn-danger" id="sheet-erase-submit" disabled>${esc(t("eraseSubmitBtn"))}</button>
+      </div>
+      `,
+      (sheet) => {
+        const checkbox = sheet.querySelector("#erase-confirm-checkbox");
+        const submitBtn = sheet.querySelector("#sheet-erase-submit");
+
+        checkbox?.addEventListener("change", () => {
+          if (submitBtn) submitBtn.disabled = !checkbox.checked;
+        });
+
+        sheet.querySelector("#sheet-erase-backup-first")?.addEventListener("click", () => {
+          exportJsonBackup();
+        });
+
+        sheet.querySelector("#sheet-erase-cancel")?.addEventListener("click", () => {
+          openPrivacySheet();
+        });
+
+        submitBtn?.addEventListener("click", () => {
+          if (!checkbox?.checked) return;
           const keepLang = store.settings.language;
           const keepTheme = store.settings.theme;
           store = {
@@ -2063,7 +2112,6 @@
           showToast(t("allDataDeletedToast"));
           render();
         });
-        sheet.querySelector("#sheet-privacy-close")?.addEventListener("click", closeSheet);
       }
     );
   }
