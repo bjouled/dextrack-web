@@ -516,30 +516,58 @@
     ].join("\r\n");
   }
 
-  function buildWeeklyBpIcs(dayOfWeek) {
+  function normalizeBpDays(input, fallbackDay = 7) {
+    const raw = Array.isArray(input) ? input : input != null ? [input] : [];
+    const cleaned = [...new Set(raw.map((n) => parseInt(n, 10)).filter((n) => n >= 1 && n <= 7))].sort((a, b) => a - b);
+    return cleaned.length > 0 ? cleaned : [fallbackDay >= 1 && fallbackDay <= 7 ? fallbackDay : 7];
+  }
+
+  function toggleBpDay(currentDays, dayNum) {
+    const normalized = normalizeBpDays(currentDays);
+    if (normalized.includes(dayNum)) {
+      if (normalized.length <= 1) {
+        return { days: normalized, blocked: true };
+      }
+      return { days: normalized.filter((d) => d !== dayNum), blocked: false };
+    }
+    return { days: [...normalized, dayNum].sort((a, b) => a - b), blocked: false };
+  }
+
+  function buildWeeklyBpIcs(daysInput) {
+    const days = normalizeBpDays(daysInput);
     const now = new Date();
-    const targetJsDay = dayOfWeek === 7 ? 0 : dayOfWeek; // 0=Sun..6=Sat
-    const diff = (targetJsDay - now.getDay() + 7) % 7;
-    const first = new Date(now.getFullYear(), now.getMonth(), now.getDate() + diff, 10, 0, 0, 0);
-    if (first.getTime() < now.getTime()) first.setDate(first.getDate() + 7);
-    const end = new Date(first.getTime() + 15 * 60000);
+
+    // Find earliest upcoming occurrence across all selected days at 10:00 AM local
+    let earliestStart = null;
+    for (const dayOfWeek of days) {
+      const targetJsDay = dayOfWeek === 7 ? 0 : dayOfWeek; // 0=Sun..6=Sat
+      const diff = (targetJsDay - now.getDay() + 7) % 7;
+      const candidate = new Date(now.getFullYear(), now.getMonth(), now.getDate() + diff, 10, 0, 0, 0);
+      if (candidate.getTime() < now.getTime()) candidate.setDate(candidate.getDate() + 7);
+      if (!earliestStart || candidate.getTime() < earliestStart.getTime()) {
+        earliestStart = candidate;
+      }
+    }
+
+    const end = new Date(earliestStart.getTime() + 15 * 60000);
+    const byDay = days.map((d) => ICS_DAYS[d]).join(",");
 
     return [
       "BEGIN:VCALENDAR",
       "VERSION:2.0",
       "PRODID:-//DexTrack//PWA//EN",
       "BEGIN:VEVENT",
-      `UID:dextrack-weekly-bp-${dayOfWeek}@dextrack.local`,
+      `UID:dextrack-weekly-bp-${days.join("-")}@dextrack.local`,
       `DTSTAMP:${formatIcsUtc(Date.now())}`,
-      `DTSTART:${formatIcsUtc(first.getTime())}`,
+      `DTSTART:${formatIcsUtc(earliestStart.getTime())}`,
       `DTEND:${formatIcsUtc(end.getTime())}`,
-      `RRULE:FREQ=WEEKLY;BYDAY=${ICS_DAYS[dayOfWeek] || "SU"}`,
-      "SUMMARY:DexTrack: Weekly Blood Pressure Check",
-      "DESCRIPTION:Required minimum 1x/week blood pressure measurement for dexamphetamine check-in.",
+      `RRULE:FREQ=WEEKLY;BYDAY=${byDay}`,
+      "SUMMARY:DexTrack: Blood Pressure Check",
+      "DESCRIPTION:Scheduled blood pressure measurement for dexamphetamine check-in (minimum 1x/week required).",
       "BEGIN:VALARM",
       "TRIGGER:PT0M",
       "ACTION:DISPLAY",
-      "DESCRIPTION:Time for your weekly blood pressure reading",
+      "DESCRIPTION:Time for your blood pressure reading",
       "END:VALARM",
       "END:VEVENT",
       "END:VCALENDAR",
@@ -633,6 +661,8 @@
     computeReportSummary,
     generateCsv,
     buildPostDoseIcs,
+    normalizeBpDays,
+    toggleBpDay,
     buildWeeklyBpIcs,
     renderBpChartSvg
   };

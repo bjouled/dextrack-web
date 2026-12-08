@@ -12,11 +12,23 @@
     checkInNudgeEnabled: true,
     checkInNudgeMinutes: 90,
     weeklyBpReminderEnabled: true,
-    weeklyBpReminderDayOfWeek: 7,
+    weeklyBpReminderDays: [7],
     patientName: "",
     prescriberNote: "Dexamphetamine 2.5–7.5 mg (spaced 3–5 hrs, flexible timing)",
     theme: "auto" // auto | light | dark
   };
+
+  function normalizeSettings(rawSettings) {
+    const merged = { ...DEFAULT_SETTINGS, ...(rawSettings || {}) };
+    const fallback = merged.weeklyBpReminderDayOfWeek || 7;
+    merged.weeklyBpReminderDays = C.normalizeBpDays(
+      rawSettings && rawSettings.weeklyBpReminderDays != null
+        ? rawSettings.weeklyBpReminderDays
+        : fallback,
+      7
+    );
+    return merged;
+  }
 
   const RANGE_OPTIONS = [
     { key: "7", label: "7 days", days: 7 },
@@ -48,7 +60,7 @@
           doses: Array.isArray(parsed.doses) ? parsed.doses : [],
           checkIns: Array.isArray(parsed.checkIns) ? parsed.checkIns : [],
           bloodPressures: Array.isArray(parsed.bloodPressures) ? parsed.bloodPressures : [],
-          settings: { ...DEFAULT_SETTINGS, ...(parsed.settings || {}) }
+          settings: normalizeSettings(parsed.settings)
         };
       }
     } catch (_e) {
@@ -58,7 +70,7 @@
       doses: [],
       checkIns: [],
       bloodPressures: [],
-      settings: { ...DEFAULT_SETTINGS }
+      settings: normalizeSettings(null)
     };
   }
 
@@ -596,8 +608,8 @@
         }
 
         <div class="field">
-          <label class="field-label">Weekly blood pressure reminder day</label>
-          <span class="field-hint">Preferred day: ${C.DAY_NAMES[s.weeklyBpReminderDayOfWeek]}. Add to Google Calendar for guaranteed background phone alerts.</span>
+          <label class="field-label">Blood pressure reminder days (min 1/week required)</label>
+          <span class="field-hint">Selected (${s.weeklyBpReminderDays.length}): ${s.weeklyBpReminderDays.map((d) => C.DAY_NAMES[d]).join(", ")}. Tap days to toggle — at least 1 day must stay selected.</span>
           <div class="chip-row">
             ${[
               [1, "Mon"],
@@ -609,12 +621,12 @@
               [7, "Sun"]
             ]
               .map(
-                ([num, lbl]) => `<button type="button" class="chip ${s.weeklyBpReminderDayOfWeek === num ? "selected" : ""}" data-bp-day="${num}">${lbl}</button>`
+                ([num, lbl]) => `<button type="button" class="chip ${s.weeklyBpReminderDays.includes(num) ? "selected" : ""}" data-bp-day="${num}" aria-pressed="${s.weeklyBpReminderDays.includes(num)}">${lbl}</button>`
               )
               .join("")}
           </div>
           <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:4px;">
-            <button type="button" class="btn btn-outline btn-sm" id="btn-weekly-bp-ics">Add Weekly BP to Calendar (.ics)</button>
+            <button type="button" class="btn btn-outline btn-sm" id="btn-weekly-bp-ics">Add BP Schedule to Calendar (.ics)</button>
             ${
               notifSupported && notifPerm !== "granted"
                 ? `<button type="button" class="btn btn-outline btn-sm" id="btn-enable-web-notif">Enable In-App Alerts</button>`
@@ -879,16 +891,22 @@
 
     document.querySelectorAll("[data-bp-day]").forEach((btn) => {
       btn.addEventListener("click", () => {
-        store.settings.weeklyBpReminderDayOfWeek = parseInt(btn.dataset.bpDay, 10);
+        const dayNum = parseInt(btn.dataset.bpDay, 10);
+        const result = C.toggleBpDay(store.settings.weeklyBpReminderDays, dayNum);
+        if (result.blocked) {
+          showToast("At least 1 blood pressure reminder day per week is required");
+          return;
+        }
+        store.settings.weeklyBpReminderDays = result.days;
         saveStore();
         render();
       });
     });
 
     byId("btn-weekly-bp-ics")?.addEventListener("click", () => {
-      const ics = C.buildWeeklyBpIcs(store.settings.weeklyBpReminderDayOfWeek);
-      downloadFile(ics, "DexTrack_Weekly_BP_Reminder.ics", "text/calendar");
-      showToast("Weekly BP calendar reminder downloaded");
+      const ics = C.buildWeeklyBpIcs(store.settings.weeklyBpReminderDays);
+      downloadFile(ics, "DexTrack_BP_Reminders.ics", "text/calendar");
+      showToast("BP calendar schedule downloaded");
     });
 
     byId("btn-enable-web-notif")?.addEventListener("click", async () => {
@@ -940,7 +958,7 @@
             doses: parsed.doses,
             checkIns: Array.isArray(parsed.checkIns) ? parsed.checkIns : [],
             bloodPressures: parsed.bloodPressures,
-            settings: { ...DEFAULT_SETTINGS, ...(parsed.settings || {}) }
+            settings: normalizeSettings(parsed.settings)
           };
           saveStore();
           showToast("Backup restored successfully");
