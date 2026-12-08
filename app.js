@@ -212,14 +212,18 @@
         .map((b) => ({ type: "bp", ts: b.timestamp, item: b }))
     ].sort((a, b) => b.ts - a.ts);
 
-    const installBanner = deferredInstallPrompt
+    const isStandalone =
+      window.matchMedia("(display-mode: standalone)").matches || window.navigator.standalone === true;
+    const hidePinBanner = sessionStorage.getItem("dextrack_hide_pin_banner") === "1";
+
+    const installBanner = !isStandalone && !hidePinBanner
       ? `
         <div class="banner tone-primary" id="btn-install-pwa" role="button" tabindex="0">
           <div>
-            <div class="banner-title">Install DexTrack to Home Screen</div>
-            <div class="banner-sub">Runs full-screen & 100% offline — no APK sideloading needed</div>
+            <div class="banner-title">${deferredInstallPrompt ? "Install DexTrack to Home Screen" : "Add DexTrack Button to Home Screen"}</div>
+            <div class="banner-sub">${deferredInstallPrompt ? "1-tap app icon + Log Dose / Check-In / BP shortcuts" : "Tap for 1-tap Home Screen icon & quick-log shortcut steps"}</div>
           </div>
-          <span class="banner-cta">Install</span>
+          <span class="banner-cta">${deferredInstallPrompt ? "Install" : "How"}</span>
         </div>
       `
       : "";
@@ -647,6 +651,14 @@
       </section>
 
       <section class="card" style="display:flex;flex-direction:column;gap:10px;">
+        <h2 class="section-heading" style="margin:0;">Home Screen Icon &amp; 1-Tap Shortcuts</h2>
+        <p class="field-hint" style="margin:0;">
+          Pin DexTrack as a button on your Android Home Screen, plus optional 1-tap buttons that open straight into Log Dose, Check-In, or Log BP.
+        </p>
+        <button type="button" class="btn btn-outline btn-sm" id="btn-open-shortcut-guide">Set Up Home Screen Button &amp; Shortcuts</button>
+      </section>
+
+      <section class="card" style="display:flex;flex-direction:column;gap:10px;">
         <h2 class="section-heading" style="margin:0;">Local Backup & Privacy</h2>
         <p class="field-hint" style="margin:0;">
           All data stays 100% on your phone's local storage — nothing is ever sent to a server. Save a JSON backup before clearing Chrome data or changing phones.
@@ -753,14 +765,21 @@
     byId("btn-bp-add")?.addEventListener("click", () => openBpSheet(null));
 
     byId("btn-install-pwa")?.addEventListener("click", async () => {
-      if (!deferredInstallPrompt) return;
-      deferredInstallPrompt.prompt();
-      const choice = await deferredInstallPrompt.userChoice;
-      if (choice.outcome === "accepted") {
-        deferredInstallPrompt = null;
-        showToast("Installing DexTrack to Home Screen…");
-        render();
+      if (deferredInstallPrompt) {
+        deferredInstallPrompt.prompt();
+        const choice = await deferredInstallPrompt.userChoice;
+        if (choice.outcome === "accepted") {
+          deferredInstallPrompt = null;
+          showToast("Installing DexTrack to Home Screen…");
+          render();
+        }
+      } else {
+        openShortcutGuideSheet();
       }
+    });
+
+    byId("btn-open-shortcut-guide")?.addEventListener("click", () => {
+      openShortcutGuideSheet();
     });
 
     byId("btn-download-dose-ics")?.addEventListener("click", () => {
@@ -1737,6 +1756,71 @@
     window.print();
   }
 
+  function openShortcutGuideSheet() {
+    const baseUrl = window.location.origin + window.location.pathname;
+    openSheet(
+      `
+      <h2 class="sheet-title">Add Button &amp; Shortcuts to Home Screen</h2>
+
+      ${
+        deferredInstallPrompt
+          ? `<button type="button" class="btn btn-primary" id="sheet-install-now">Install DexTrack App Icon Now</button>`
+          : ""
+      }
+
+      <div class="kv-list" style="gap:10px;">
+        <div>
+          <strong>1. Main DexTrack Button (Home Screen Icon)</strong>
+          <div class="field-hint" style="margin-top:2px;">
+            In Chrome, tap the <strong>⋮</strong> menu (top-right) → <strong>Add to Home screen</strong> → choose <strong>Install</strong> (or <strong>Create shortcut</strong> if your company policy restricts full install).
+          </div>
+        </div>
+        <div>
+          <strong>2. 1-Tap Quick-Action Buttons (Log Dose / Check-In / BP)</strong>
+          <div class="field-hint" style="margin-top:2px;">
+            After installing, <strong>long-press the DexTrack icon</strong> on your Home Screen to see <strong>Log Dose</strong>, <strong>Check-In</strong>, and <strong>Log BP</strong>. Touch &amp; drag any of them onto your Home Screen as its own 1-tap button!
+          </div>
+        </div>
+        <div>
+          <strong>3. Alternative: Direct Shortcut Links</strong>
+          <div class="field-hint" style="margin-top:2px;">
+            If you used "Create shortcut", tap a link below, then use Chrome <strong>⋮ → Add to Home screen → Create shortcut</strong> to pin a dedicated 1-tap button:
+          </div>
+          <div class="chip-row" style="margin-top:8px;">
+            <a class="chip" style="text-decoration:none;" href="${esc(baseUrl)}?action=dose">+ Log Dose URL</a>
+            <a class="chip" style="text-decoration:none;" href="${esc(baseUrl)}?action=checkin">Check-In URL</a>
+            <a class="chip" style="text-decoration:none;" href="${esc(baseUrl)}?action=bp">Log BP URL</a>
+          </div>
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <button type="button" class="btn btn-outline" id="sheet-hide-banner">Hide Top Banner</button>
+        <button type="button" class="btn btn-primary" id="sheet-close-guide">Done</button>
+      </div>
+      `,
+      (sheet) => {
+        sheet.querySelector("#sheet-install-now")?.addEventListener("click", async () => {
+          if (!deferredInstallPrompt) return;
+          deferredInstallPrompt.prompt();
+          const choice = await deferredInstallPrompt.userChoice;
+          if (choice.outcome === "accepted") {
+            deferredInstallPrompt = null;
+            closeSheet();
+            showToast("Installing DexTrack to Home Screen…");
+            render();
+          }
+        });
+        sheet.querySelector("#sheet-hide-banner")?.addEventListener("click", () => {
+          sessionStorage.setItem("dextrack_hide_pin_banner", "1");
+          closeSheet();
+          render();
+        });
+        sheet.querySelector("#sheet-close-guide")?.addEventListener("click", closeSheet);
+      }
+    );
+  }
+
   // ---- Init ----
 
   function init() {
@@ -1783,12 +1867,17 @@
 
     render();
 
-    if (action === "dose") openDoseSheet(null);
-    else if (action === "checkin") openCheckInSheet(null);
-    else if (action === "bp") {
+    if (action === "dose") {
+      openDoseSheet(null);
+      window.history.replaceState(null, "", window.location.pathname);
+    } else if (action === "checkin") {
+      openCheckInSheet(null);
+      window.history.replaceState(null, "", window.location.pathname);
+    } else if (action === "bp") {
       activeTab = "bp";
       render();
       openBpSheet(null);
+      window.history.replaceState(null, "", window.location.pathname);
     }
 
     // Keep live spacing countdown updated every 30s
