@@ -14,7 +14,26 @@
     "Stomach upset",
     "Irritability",
     "Sweating / Cold hands",
-    "Dizziness"
+    "Dizziness",
+    "Jaw clenching / Teeth grinding",
+    "Tunnel vision / Unproductive hyperfocus",
+    "Wired / Euphoric / Overstimulated",
+    "Brain fog / Crash fatigue",
+    "Racing thoughts"
+  ];
+
+  const EFFECT_PHASES = [
+    "Too weak",
+    "Working well (peak)",
+    "Overstimulated / wired",
+    "Wearing off / drop-off",
+    "Baseline (off med)"
+  ];
+
+  const CHECKIN_CONTEXT_FACTORS = [
+    "Poor sleep / fatigued",
+    "High stress",
+    "Dehydrated / skipped meals"
   ];
 
   const BP_CONTEXTS = [
@@ -272,6 +291,7 @@
           avgCalm: avg(cList.map((c) => c.calm).filter((v) => v != null)),
           avgMood: avg(cList.map((c) => c.mood).filter((v) => v != null)),
           avgEnergy: avg(cList.map((c) => c.energy).filter((v) => v != null)),
+          avgImpulse: avg(cList.map((c) => c.impulse).filter((v) => v != null)),
           topSideEffects
         };
       });
@@ -300,9 +320,13 @@
     }
 
     const seCounts = new Map();
+    const phaseCounts = new Map();
     for (const c of checkIns) {
       for (const se of c.sideEffects || []) {
         seCounts.set(se, (seCounts.get(se) || 0) + 1);
+      }
+      if (c.effectPhase) {
+        phaseCounts.set(c.effectPhase, (phaseCounts.get(c.effectPhase) || 0) + 1);
       }
     }
 
@@ -337,6 +361,8 @@
       avgCalm: avg(checkIns.map((c) => c.calm).filter((v) => v != null)),
       avgMood: avg(checkIns.map((c) => c.mood).filter((v) => v != null)),
       avgEnergy: avg(checkIns.map((c) => c.energy).filter((v) => v != null)),
+      avgImpulse: avg(checkIns.map((c) => c.impulse).filter((v) => v != null)),
+      phaseFrequencies: [...phaseCounts.entries()].sort((a, b) => b[1] - a[1]),
       sideEffectFrequencies: [...seCounts.entries()].sort((a, b) => b[1] - a[1]),
       totalBpReadings: bpEntries.length,
       avgSystolic: sysAvg != null ? Math.round(sysAvg) : null,
@@ -371,13 +397,17 @@
       "BedtimeDose",
       "WithFood",
       "HoursPostDose",
+      "EffectPhase",
       "Focus_1to5",
       "Executive_1to5",
       "Calm_1to5",
       "Mood_1to5",
       "Energy_1to5",
+      "ImpulseControl_1to5",
       "SideEffects",
       "SideEffectSeverity",
+      "ContextFactors",
+      "SleepHours",
       "Systolic_mmHg",
       "Diastolic_mmHg",
       "Pulse_bpm",
@@ -410,24 +440,29 @@
           r.gap != null ? r.gap.toFixed(2) : "",
           d.isBedtimeDose ? "Yes" : "No",
           food,
-          "", "", "", "", "", "", "", "", "", "", "", "", "", "",
+          "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "",
           d.notes || ""
         ];
       } else if (r.type === "CHECK_IN") {
         const c = r.item;
         const se = (c.sideEffects || []).join("; ");
+        const ctx = (c.contextFactors || []).join("; ");
         cols = [
           formatIsoLocal(c.timestamp),
           "CHECK_IN",
           "", "", "", "",
           c.hoursSinceLastDose != null ? c.hoursSinceLastDose.toFixed(2) : "",
+          c.effectPhase || "",
           c.focus ?? "",
           c.executive ?? "",
           c.calm ?? "",
           c.mood ?? "",
           c.energy ?? "",
+          c.impulse ?? "",
           se,
           se ? severityLabel(c.severity) : "None",
+          ctx,
+          c.sleepHours != null ? c.sleepHours : "",
           "", "", "", "", "", "",
           c.notes || ""
         ];
@@ -439,7 +474,7 @@
           "BLOOD_PRESSURE",
           "", "", "", "",
           b.hoursSinceLastDose != null ? b.hoursSinceLastDose.toFixed(2) : "",
-          "", "", "", "", "", "", "",
+          "", "", "", "", "", "", "", "", "", "", "",
           b.systolic,
           b.diastolic,
           b.pulse ?? "",
@@ -638,6 +673,8 @@
   const api = {
     QUICK_DOSES,
     SIDE_EFFECTS,
+    EFFECT_PHASES,
+    CHECKIN_CONTEXT_FACTORS,
     BP_CONTEXTS,
     BP_ARMS,
     DAY_NAMES,

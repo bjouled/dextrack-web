@@ -369,7 +369,8 @@
                 b.avgExecutive != null ? `Exec ${b.avgExecutive.toFixed(1)}` : null,
                 b.avgCalm != null ? `Calm ${b.avgCalm.toFixed(1)}` : null,
                 b.avgMood != null ? `Mood ${b.avgMood.toFixed(1)}` : null,
-                b.avgEnergy != null ? `Energy ${b.avgEnergy.toFixed(1)}` : null
+                b.avgEnergy != null ? `Energy ${b.avgEnergy.toFixed(1)}` : null,
+                b.avgImpulse != null ? `Impulse ${b.avgImpulse.toFixed(1)}` : null
               ].filter(Boolean);
               const seStr = b.topSideEffects.length
                 ? `<div class="entry-alert">Side effects: ${esc(b.topSideEffects.map(([k, v]) => `${k} (${v})`).join(", "))}</div>`
@@ -721,21 +722,38 @@
         c.executive != null ? `Exec ${c.executive}/5` : null,
         c.calm != null ? `Calm ${c.calm}/5` : null,
         c.mood != null ? `Mood ${c.mood}/5` : null,
-        c.energy != null ? `Energy ${c.energy}/5` : null
+        c.energy != null ? `Energy ${c.energy}/5` : null,
+        c.impulse != null ? `Impulse ${c.impulse}/5` : null
       ].filter(Boolean);
       const se = c.sideEffects || [];
+      const ctxParts = [
+        ...(c.contextFactors || []),
+        c.sleepHours != null ? `${c.sleepHours}h sleep` : null
+      ].filter(Boolean);
+      const phaseTone =
+        c.effectPhase === "Working well (peak)"
+          ? "safe"
+          : c.effectPhase === "Overstimulated / wired"
+          ? "rose"
+          : c.effectPhase === "Too weak" || c.effectPhase === "Wearing off / drop-off"
+          ? "amber"
+          : "teal";
+      const phaseBadge = c.effectPhase
+        ? `<span class="badge badge-${phaseTone}" style="margin-left:6px;">${esc(c.effectPhase)}</span>`
+        : "";
       return `
         <article class="entry-card" data-edit-type="checkin" data-edit-id="${c.id}">
           <span class="entry-dot checkin"></span>
           <div class="entry-body">
             <div class="entry-top">
-              <span class="entry-title">Check-In${esc(timing)}</span>
+              <span class="entry-title">Check-In${esc(timing)}${phaseBadge}</span>
               <span class="entry-time">${esc(timeStr)}</span>
             </div>
             ${scores.length ? `<div class="entry-meta" style="color:var(--text);">${esc(scores.join(" • "))}</div>` : ""}
             <div class="${se.length ? "entry-alert" : "entry-meta"}">
               ${se.length ? esc(`Side effects (${C.severityLabel(c.severity)}): ${se.join(", ")}`) : "No side effects"}
             </div>
+            ${ctxParts.length ? `<div class="entry-meta">Context: ${esc(ctxParts.join(" • "))}</div>` : ""}
             ${c.notes ? `<div class="entry-meta">${esc(c.notes)}</div>` : ""}
           </div>
           ${delBtn}
@@ -1154,15 +1172,19 @@
 
   function openCheckInSheet(existing) {
     let ts = existing ? existing.timestamp : Date.now();
+    let effectPhase = existing?.effectPhase || "";
     const scores = {
       focus: existing?.focus ?? null,
       executive: existing?.executive ?? null,
       calm: existing?.calm ?? null,
       mood: existing?.mood ?? null,
-      energy: existing?.energy ?? null
+      energy: existing?.energy ?? null,
+      impulse: existing?.impulse ?? null
     };
     let selectedEffects = existing ? [...(existing.sideEffects || [])] : [];
     let severity = existing?.severity || 1;
+    let selectedContext = existing ? [...(existing.contextFactors || [])] : [];
+    let sleepHoursText = existing?.sleepHours != null ? String(existing.sleepHours) : "";
     let notes = existing ? existing.notes || "" : "";
 
     const metrics = [
@@ -1170,7 +1192,8 @@
       ["executive", "Task Initiation / Follow-through", "Stuck", "Flowing"],
       ["calm", "Calm / Quiet Mind", "Restless", "Calm"],
       ["mood", "Mood & Emotional Balance", "Low / Edgy", "Steady / Good"],
-      ["energy", "Energy & Alertness", "Sluggish", "Alert"]
+      ["energy", "Energy & Alertness", "Sluggish", "Alert"],
+      ["impulse", "Impulse Control / Urges", "Strong urges / FOMO", "Calm / Deliberate"]
     ];
 
     function renderSheet() {
@@ -1198,6 +1221,15 @@
             <button type="button" class="chip" data-ci-offset="15">-15m</button>
             <button type="button" class="chip" data-ci-offset="30">-30m</button>
             <button type="button" class="chip" data-ci-offset="60">-1h</button>
+          </div>
+        </div>
+
+        <div class="field">
+          <label class="field-label">Effect strength / phase (optional)</label>
+          <div class="chip-row">
+            ${C.EFFECT_PHASES.map(
+              (ph) => `<button type="button" class="chip ${effectPhase === ph ? "selected" : ""}" data-ci-phase="${esc(ph)}">${esc(ph)}</button>`
+            ).join("")}
           </div>
         </div>
 
@@ -1260,8 +1292,21 @@
         }
 
         <div class="field">
+          <label class="field-label">External factors (optional)</label>
+          <span class="field-hint">Helps your doctor tell a weak dose from sleep, stress, or hydration dips.</span>
+          <div class="chip-row">
+            ${C.CHECKIN_CONTEXT_FACTORS.map(
+              (cf) => `<button type="button" class="chip ${selectedContext.includes(cf) ? "selected" : ""}" data-ci-ctx="${esc(cf)}">${esc(cf)}</button>`
+            ).join("")}
+          </div>
+          <div style="margin-top:4px;">
+            <input class="input" id="ci-sleep-hrs" type="number" step="0.5" min="0" max="24" inputmode="decimal" placeholder="Hours slept last night (optional, e.g. 7.5)" value="${esc(sleepHoursText)}">
+          </div>
+        </div>
+
+        <div class="field">
           <label class="field-label" for="ci-notes">Notes (optional)</label>
-          <textarea class="textarea" id="ci-notes" placeholder="e.g. Smooth onset, noticed mild jaw tension, slept fine after bedtime dose…">${esc(notes)}</textarea>
+          <textarea class="textarea" id="ci-notes" placeholder="e.g. Smooth onset, urges quiet all afternoon, noticed mild jaw tension…">${esc(notes)}</textarea>
         </div>
 
         <div class="grid-2">
@@ -1280,6 +1325,13 @@
           sheet.querySelectorAll("[data-ci-offset]").forEach((btn) => {
             btn.addEventListener("click", () => {
               ts = Date.now() - parseInt(btn.dataset.ciOffset, 10) * 60000;
+              renderSheet();
+            });
+          });
+          sheet.querySelectorAll("[data-ci-phase]").forEach((btn) => {
+            btn.addEventListener("click", () => {
+              const ph = btn.dataset.ciPhase;
+              effectPhase = effectPhase === ph ? "" : ph;
               renderSheet();
             });
           });
@@ -1320,6 +1372,20 @@
               renderSheet();
             });
           });
+          sheet.querySelectorAll("[data-ci-ctx]").forEach((btn) => {
+            btn.addEventListener("click", () => {
+              const cf = btn.dataset.ciCtx;
+              if (selectedContext.includes(cf)) {
+                selectedContext = selectedContext.filter((x) => x !== cf);
+              } else {
+                selectedContext.push(cf);
+              }
+              renderSheet();
+            });
+          });
+          sheet.querySelector("#ci-sleep-hrs")?.addEventListener("input", (e) => {
+            sleepHoursText = e.target.value;
+          });
           sheet.querySelector("#ci-notes")?.addEventListener("input", (e) => {
             notes = e.target.value;
           });
@@ -1328,19 +1394,28 @@
             const prior = getLatestDose(ts);
             const hrs = prior ? (ts - prior.timestamp) / 3600000 : null;
             const validHrs = hrs != null && hrs >= 0 && hrs <= 12 ? hrs : null;
+            const parsedSleep = sleepHoursText.trim() === "" ? null : parseFloat(sleepHoursText);
+            if (parsedSleep != null && (!Number.isFinite(parsedSleep) || parsedSleep < 0 || parsedSleep > 24)) {
+              showToast("Enter valid hours slept (0–24) or leave blank");
+              return;
+            }
 
             const entry = {
               id: existing ? existing.id : uid(),
               timestamp: ts,
               linkedDoseId: validHrs != null ? prior.id : null,
               hoursSinceLastDose: validHrs,
+              effectPhase: effectPhase || "",
               focus: scores.focus,
               executive: scores.executive,
               calm: scores.calm,
               mood: scores.mood,
               energy: scores.energy,
+              impulse: scores.impulse,
               sideEffects: [...selectedEffects],
               severity: selectedEffects.length ? severity : 0,
+              contextFactors: [...selectedContext],
+              sleepHours: parsedSleep,
               notes: notes.trim()
             };
             if (existing) {
@@ -1596,6 +1671,7 @@
     const symptomAvgLine = [
       summary.avgFocus != null ? `Focus ${summary.avgFocus.toFixed(1)}` : null,
       summary.avgCalm != null ? `Calm ${summary.avgCalm.toFixed(1)}` : null,
+      summary.avgImpulse != null ? `Impulse ${summary.avgImpulse.toFixed(1)}` : null,
       summary.avgMood != null ? `Mood ${summary.avgMood.toFixed(1)}` : null
     ].filter(Boolean).join(" / ") || `${summary.totalCheckIns} check-ins`;
 
@@ -1621,16 +1697,23 @@
           c.executive != null ? `Exec:${c.executive}` : null,
           c.calm != null ? `Calm:${c.calm}` : null,
           c.mood != null ? `Mood:${c.mood}` : null,
-          c.energy != null ? `Eng:${c.energy}` : null
+          c.energy != null ? `Eng:${c.energy}` : null,
+          c.impulse != null ? `Imp:${c.impulse}` : null
         ].filter(Boolean).join(" ");
         const se = c.sideEffects || [];
         const seTxt = se.length ? `Side effects (${C.severityLabel(c.severity)}): ${se.join(", ")}` : "Side effects: None";
+        const ctxList = [
+          ...(c.contextFactors || []),
+          c.sleepHours != null ? `${c.sleepHours}h sleep` : null
+        ].filter(Boolean);
+        const ctxTxt = ctxList.length ? `Context: ${ctxList.join(", ")}` : "";
+        const phaseTxt = c.effectPhase ? `Phase: ${c.effectPhase}` : "";
         return {
           ts: c.timestamp,
           type: "CHECK-IN",
           primary: sc || "Check-in",
           timing: c.hoursSinceLastDose != null ? `+${c.hoursSinceLastDose.toFixed(1)}h post` : "Baseline",
-          details: [seTxt, c.notes].filter(Boolean).join(" • ")
+          details: [phaseTxt, seTxt, ctxTxt, c.notes].filter(Boolean).join(" • ")
         };
       })
     ].sort((a, b) => a.ts - b.ts);
@@ -1678,7 +1761,7 @@
           <h2>2. Dose-Response Comparison (by Dosage)</h2>
           <table class="pr-table">
             <thead>
-              <tr><th>Dose</th><th>Count</th><th>Focus</th><th>Exec</th><th>Calm</th><th>Mood</th><th>Most Reported Side Effects</th></tr>
+              <tr><th>Dose</th><th>Count</th><th>Focus</th><th>Exec</th><th>Calm</th><th>Impulse</th><th>Mood</th><th>Most Reported Side Effects</th></tr>
             </thead>
             <tbody>
               ${summary.doseInsights
@@ -1690,6 +1773,7 @@
                   <td>${b.avgFocus != null ? `${b.avgFocus.toFixed(1)}/5` : "—"}</td>
                   <td>${b.avgExecutive != null ? `${b.avgExecutive.toFixed(1)}/5` : "—"}</td>
                   <td>${b.avgCalm != null ? `${b.avgCalm.toFixed(1)}/5` : "—"}</td>
+                  <td>${b.avgImpulse != null ? `${b.avgImpulse.toFixed(1)}/5` : "—"}</td>
                   <td>${b.avgMood != null ? `${b.avgMood.toFixed(1)}/5` : "—"}</td>
                   <td>${b.topSideEffects.length ? esc(b.topSideEffects.map(([k, v]) => `${k} (${v})`).join(", ")) : "None reported"}</td>
                 </tr>
