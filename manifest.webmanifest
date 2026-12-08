@@ -1,0 +1,52 @@
+{
+  "name": "DexTrack — Dexamphetamine & Health Tracker",
+  "short_name": "DexTrack",
+  "description": "Private, offline-first tracker for dexamphetamine doses (2.5–7.5 mg), 3–5 hr flexible spacing, ADHD symptoms, side effects, weekly blood pressure, and doctor reports.",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#F4F7F6",
+  "theme_color": "#0F766E",
+  "categories": ["health", "medical", "lifestyle"],
+  "icons": [
+    {
+      "src": "./icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./icons/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Log Dose",
+      "short_name": "Log Dose",
+      "url": "./index.html?action=dose",
+      "icons": [{ "src": "./icons/icon-192.png", "sizes": "192x192" }]
+    },
+    {
+      "name": "Symptom Check-In",
+      "short_name": "Check-In",
+      "url": "./index.html?action=checkin",
+      "icons": [{ "src": "./icons/icon-192.png", "sizes": "192x192" }]
+    },
+    {
+      "name": "Log Blood Pressure",
+      "short_name": "Log BP",
+      "url": "./index.html?action=bp",
+      "icons": [{ "src": "./icons/icon-192.png", "sizes": "192x192" }]
+    }
+  ]
+}

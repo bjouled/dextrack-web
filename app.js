@@ -1,0 +1,1801 @@
+(function () {
+  "use strict";
+
+  const C = window.DexClinical;
+  const STORAGE_KEY = "dextrack_pwa_state_v1";
+
+  const DEFAULT_SETTINGS = {
+    minSpacingHours: 3.0,
+    maxTargetSpacingHours: 5.0,
+    doseReadyAlertEnabled: true,
+    doseReadyAlertHours: 3.5,
+    checkInNudgeEnabled: true,
+    checkInNudgeMinutes: 90,
+    weeklyBpReminderEnabled: true,
+    weeklyBpReminderDayOfWeek: 7,
+    patientName: "",
+    prescriberNote: "Dexamphetamine 2.5–7.5 mg (spaced 3–5 hrs, flexible timing)",
+    theme: "auto" // auto | light | dark
+  };
+
+  const RANGE_OPTIONS = [
+    { key: "7", label: "7 days", days: 7 },
+    { key: "14", label: "14 days", days: 14 },
+    { key: "30", label: "30 days", days: 30 },
+    { key: "90", label: "90 days", days: 90 },
+    { key: "all", label: "All time", days: null }
+  ];
+
+  // State
+  let store = loadStore();
+  let activeTab = "today";
+  let logFilter = "all";
+  let reportRange = "30";
+  let deferredInstallPrompt = null;
+  let lastLoggedDoseForNudge = null;
+  let activeTimers = [];
+
+  function uid() {
+    return `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+  }
+
+  function loadStore() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        return {
+          doses: Array.isArray(parsed.doses) ? parsed.doses : [],
+          checkIns: Array.isArray(parsed.checkIns) ? parsed.checkIns : [],
+          bloodPressures: Array.isArray(parsed.bloodPressures) ? parsed.bloodPressures : [],
+          settings: { ...DEFAULT_SETTINGS, ...(parsed.settings || {}) }
+        };
+      }
+    } catch (_e) {
+      // Fallback to fresh store
+    }
+    return {
+      doses: [],
+      checkIns: [],
+      bloodPressures: [],
+      settings: { ...DEFAULT_SETTINGS }
+    };
+  }
+
+  function saveStore() {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(store));
+    } catch (_e) {
+      showToast("Storage full — export a JSON backup");
+    }
+  }
+
+  function applyTheme() {
+    const t = store.settings.theme || "auto";
+    if (t === "auto") {
+      document.documentElement.removeAttribute("data-theme");
+    } else {
+      document.documentElement.setAttribute("data-theme", t);
+    }
+  }
+
+  function esc(str) {
+    return String(str == null ? "" : str)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  function showToast(msg) {
+    const el = document.getElementById("toast");
+    el.textContent = msg;
+    el.classList.add("show");
+    clearTimeout(showToast._t);
+    showToast._t = setTimeout(() => el.classList.remove("show"), 2600);
+  }
+
+  function getLatestDose(beforeMs = Infinity) {
+    let latest = null;
+    for (const d of store.doses) {
+      if (d.timestamp <= beforeMs && (!latest || d.timestamp > latest.timestamp)) {
+        latest = d;
+      }
+    }
+    return latest;
+  }
+
+  function getReportBounds() {
+    const now = Date.now();
+    const opt = RANGE_OPTIONS.find((r) => r.key === reportRange) || RANGE_OPTIONS[2];
+    if (opt.days != null) {
+      return { start: now - opt.days * 86400000, end: now };
+    }
+    const allTs = [
+      ...store.doses.map((d) => d.timestamp),
+      ...store.checkIns.map((c) => c.timestamp),
+      ...store.bloodPressures.map((b) => b.timestamp)
+    ];
+    const earliest = allTs.length ? Math.min(...allTs) : now - 30 * 86400000;
+    return { start: earliest, end: now };
+  }
+
+  function scheduleForegroundNotifications(dose) {
+    activeTimers.forEach((id) => clearTimeout(id));
+    activeTimers = [];
+    if (!("Notification" in window) || Notification.permission !== "granted") return;
+
+    const now = Date.now();
+    const s = store.settings;
+    if (s.checkInNudgeEnabled) {
+      const delay = dose.timestamp + s.checkInNudgeMinutes * 60000 - now;
+      if (delay > 5000 && delay < 2147483647) {
+        activeTimers.push(
+          setTimeout(() => {
+            new Notification(`How is your ${C.formatMg(dose.doseMg)} dose feeling?`, {
+              body: "Tap to log focus, mood, and any side effects in DexTrack.",
+              icon: "./icons/icon-192.png"
+            });
+          }, delay)
+        );
+      }
+    }
+
+    if (s.doseReadyAlertEnabled) {
+      const hrs = Math.max(s.minSpacingHours, s.doseReadyAlertHours);
+      const delay = dose.timestamp + Math.round(hrs * 3600000) - now;
+      if (delay > 5000 && delay < 2147483647) {
+        activeTimers.push(
+          setTimeout(() => {
+            new Notification("DexTrack: Dose window open", {
+              body: `${C.formatHoursCompact(hrs)} hours have passed since your ${C.formatMg(dose.doseMg)} dose.`,
+              icon: "./icons/icon-192.png"
+            });
+          }, delay)
+        );
+      }
+    }
+  }
+
+  // ---- Render Tabs ----
+
+  function render() {
+    applyTheme();
+    const titleMap = {
+      today: "DexTrack",
+      logbook: "Logbook & Insights",
+      bp: "Blood Pressure",
+      report: "Doctor Report & Settings"
+    };
+    document.getElementById("topbar-title").textContent = titleMap[activeTab] || "DexTrack";
+
+    document.querySelectorAll(".nav-item").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.tab === activeTab);
+    });
+
+    const main = document.getElementById("main-content");
+    if (activeTab === "today") main.innerHTML = renderToday();
+    else if (activeTab === "logbook") main.innerHTML = renderLogbook();
+    else if (activeTab === "bp") main.innerHTML = renderBpTab();
+    else main.innerHTML = renderReportTab();
+
+    bindRenderedHandlers();
+  }
+
+  function renderToday() {
+    const now = Date.now();
+    const s = store.settings;
+    const latest = getLatestDose();
+    const spacing = C.computeDoseSpacing(latest, now, s.minSpacingHours, s.maxTargetSpacingHours);
+    const weeklyBp = C.computeWeeklyBpStatus(store.bloodPressures, now);
+
+    const todayDoses = store.doses.filter((d) => C.isSameLocalDay(d.timestamp, now));
+    const todayMg = todayDoses.reduce((sum, d) => sum + d.doseMg, 0);
+    const last24hMg = store.doses
+      .filter((d) => d.timestamp >= now - 86400000)
+      .reduce((sum, d) => sum + d.doseMg, 0);
+
+    const heroTone =
+      spacing.status === "TOO_SOON"
+        ? "tone-wait"
+        : spacing.status === "OPTIMAL_WINDOW"
+        ? "tone-optimal"
+        : "tone-ready";
+
+    const todayEvents = [
+      ...todayDoses.map((d) => ({ type: "dose", ts: d.timestamp, item: d })),
+      ...store.checkIns
+        .filter((c) => C.isSameLocalDay(c.timestamp, now))
+        .map((c) => ({ type: "checkin", ts: c.timestamp, item: c })),
+      ...store.bloodPressures
+        .filter((b) => C.isSameLocalDay(b.timestamp, now))
+        .map((b) => ({ type: "bp", ts: b.timestamp, item: b }))
+    ].sort((a, b) => b.ts - a.ts);
+
+    const installBanner = deferredInstallPrompt
+      ? `
+        <div class="banner tone-primary" id="btn-install-pwa" role="button" tabindex="0">
+          <div>
+            <div class="banner-title">Install DexTrack to Home Screen</div>
+            <div class="banner-sub">Runs full-screen & 100% offline — no APK sideloading needed</div>
+          </div>
+          <span class="banner-cta">Install</span>
+        </div>
+      `
+      : "";
+
+    const nudgeBar = lastLoggedDoseForNudge
+      ? `
+        <div class="nudge-bar">
+          <div class="nudge-text">
+            <strong>Dose logged (${C.formatMg(lastLoggedDoseForNudge.doseMg)})</strong> — want phone alerts even when Chrome is closed?
+          </div>
+          <div style="display:flex;gap:8px;align-items:center;">
+            <button type="button" class="btn btn-outline btn-sm" id="btn-download-dose-ics">Add Calendar Nudges (.ics)</button>
+            <button type="button" class="btn btn-danger-text btn-sm" id="btn-dismiss-nudge" aria-label="Dismiss">✕</button>
+          </div>
+        </div>
+      `
+      : "";
+
+    const bpAgo =
+      weeklyBp.latest != null
+        ? weeklyBp.daysSinceLast === 0
+          ? "today"
+          : weeklyBp.daysSinceLast === 1
+          ? "yesterday"
+          : `${weeklyBp.daysSinceLast} days ago`
+        : null;
+
+    return `
+      ${installBanner}
+      <section class="hero-card ${heroTone}" aria-label="Dose spacing status">
+        <div class="hero-kicker">
+          <span>Dexamphetamine Spacing (${C.formatHoursCompact(s.minSpacingHours)}–${C.formatHoursCompact(s.maxTargetSpacingHours)}h)</span>
+          <span>${spacing.lastDose?.isBedtimeDose ? "Bedtime" : "24/7 Flexible"}</span>
+        </div>
+        <h2 class="hero-headline">${esc(spacing.headline)}</h2>
+        <p class="hero-sub">${esc(spacing.subtitle)}</p>
+        ${
+          spacing.lastDose
+            ? `
+          <div class="progress-track">
+            <div class="progress-fill" style="width:${Math.round(spacing.progress * 100)}%"></div>
+          </div>
+          <div class="hero-meta">
+            <span>Last: ${C.formatMg(spacing.lastDose.doseMg)} at ${C.formatTime(spacing.lastDose.timestamp)}</span>
+            <span>${C.formatDurationMinutes(spacing.elapsedMinutes)} ago</span>
+          </div>
+        `
+            : ""
+        }
+      </section>
+
+      <div class="grid-2">
+        <button type="button" class="btn btn-primary" id="btn-quick-dose">+ Log Dose</button>
+        <button type="button" class="btn btn-tonal" id="btn-quick-checkin">Symptom Check-In</button>
+      </div>
+
+      ${nudgeBar}
+
+      <div class="grid-2">
+        <div class="stat-card">
+          <div class="stat-label">Today's Total</div>
+          <div class="stat-value">${C.formatMg(todayMg)}</div>
+          <div class="stat-sub">${todayDoses.length} ${todayDoses.length === 1 ? "dose" : "doses"}</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">Last 24 Hours</div>
+          <div class="stat-value">${C.formatMg(last24hMg)}</div>
+          <div class="stat-sub">Includes overnight</div>
+        </div>
+      </div>
+
+      <div class="banner ${weeklyBp.goalMet ? "tone-safe" : "tone-amber"}" id="btn-banner-bp" role="button" tabindex="0">
+        <div>
+          <div class="banner-title">
+            ${
+              weeklyBp.goalMet
+                ? `Weekly BP goal met (${weeklyBp.countThisWeek}/1 this week)`
+                : "Weekly Blood Pressure Due (0/1)"
+            }
+          </div>
+          <div class="banner-sub">
+            ${
+              weeklyBp.latest
+                ? `Latest: ${weeklyBp.latest.systolic}/${weeklyBp.latest.diastolic} mmHg (${bpAgo})`
+                : "Tap to log your required weekly measurement"
+            }
+          </div>
+        </div>
+        <span class="banner-cta">Log BP</span>
+      </div>
+
+      <h3 class="section-heading">Today's Activity</h3>
+      ${
+        todayEvents.length === 0
+          ? `
+        <div class="empty-state">
+          <div class="empty-title">No entries logged today</div>
+          <div class="empty-sub">Tap <strong>+ Log Dose</strong> when you take dexamphetamine (2.5–7.5 mg). Your 3–5 hr spacing timer starts automatically and works anytime, including bedtime.</div>
+        </div>
+      `
+          : todayEvents.map((ev) => renderEntryCard(ev, false)).join("")
+      }
+    `;
+  }
+
+  function renderLogbook() {
+    const insights = C.computeDoseInsights(store.doses, store.checkIns);
+    const items = [
+      ...(logFilter === "all" || logFilter === "dose"
+        ? store.doses.map((d) => ({ type: "dose", ts: d.timestamp, item: d }))
+        : []),
+      ...(logFilter === "all" || logFilter === "checkin"
+        ? store.checkIns.map((c) => ({ type: "checkin", ts: c.timestamp, item: c }))
+        : []),
+      ...(logFilter === "all" || logFilter === "bp"
+        ? store.bloodPressures.map((b) => ({ type: "bp", ts: b.timestamp, item: b }))
+        : [])
+    ].sort((a, b) => b.ts - a.ts);
+
+    const insightsHtml = insights.length
+      ? `
+        <section class="card">
+          <h2 class="section-heading" style="margin-top:0;">Dose-Response Insights</h2>
+          <p class="field-hint" style="margin:4px 0 10px;">
+            Compares average symptom scores (1–5) and reported side effects across dosages to help find your ideal dose.
+          </p>
+          ${insights
+            .map((b) => {
+              const scores = [
+                b.avgFocus != null ? `Focus ${b.avgFocus.toFixed(1)}` : null,
+                b.avgExecutive != null ? `Exec ${b.avgExecutive.toFixed(1)}` : null,
+                b.avgCalm != null ? `Calm ${b.avgCalm.toFixed(1)}` : null,
+                b.avgMood != null ? `Mood ${b.avgMood.toFixed(1)}` : null,
+                b.avgEnergy != null ? `Energy ${b.avgEnergy.toFixed(1)}` : null
+              ].filter(Boolean);
+              const seStr = b.topSideEffects.length
+                ? `<div class="entry-alert">Side effects: ${esc(b.topSideEffects.map(([k, v]) => `${k} (${v})`).join(", "))}</div>`
+                : "";
+              return `
+                <div class="insight-row">
+                  <div class="entry-top">
+                    <span class="entry-title" style="color:var(--primary);">${esc(b.doseLabel)}</span>
+                    <span class="entry-time">${b.doseCount} ${b.doseCount === 1 ? "dose" : "doses"} • ${b.checkInCount} ${b.checkInCount === 1 ? "check-in" : "check-ins"}</span>
+                  </div>
+                  <div class="entry-meta">${scores.length ? esc(scores.join(" • ")) : "No linked check-ins yet"}</div>
+                  ${seStr}
+                </div>
+              `;
+            })
+            .join("")}
+        </section>
+      `
+      : "";
+
+    const filters = [
+      { key: "all", label: "All" },
+      { key: "dose", label: "Doses" },
+      { key: "checkin", label: "Check-Ins" },
+      { key: "bp", label: "Blood Pressure" }
+    ];
+
+    return `
+      ${insightsHtml}
+      <div class="chip-row" role="tablist" aria-label="Filter logbook">
+        ${filters
+          .map(
+            (f) => `<button type="button" class="chip ${logFilter === f.key ? "selected" : ""}" data-filter="${f.key}">${f.label}</button>`
+          )
+          .join("")}
+      </div>
+      ${
+        items.length === 0
+          ? `
+        <div class="empty-state">
+          <div class="empty-title">No matching entries yet</div>
+          <div class="empty-sub">Your doses, symptom check-ins, and blood pressure measurements will appear here chronologically.</div>
+        </div>
+      `
+          : items.map((ev) => renderEntryCard(ev, true)).join("")
+      }
+    `;
+  }
+
+  function renderBpTab() {
+    const now = Date.now();
+    const readings = [...store.bloodPressures].sort((a, b) => b.timestamp - a.timestamp);
+    const weekly = C.computeWeeklyBpStatus(readings, now);
+
+    const avgSys = readings.length ? Math.round(readings.reduce((s, b) => s + b.systolic, 0) / readings.length) : null;
+    const avgDia = readings.length ? Math.round(readings.reduce((s, b) => s + b.diastolic, 0) / readings.length) : null;
+    const pulses = readings.map((b) => b.pulse).filter((v) => v != null);
+    const avgPulse = pulses.length ? Math.round(pulses.reduce((s, v) => s + v, 0) / pulses.length) : null;
+    const avgCat = avgSys != null ? C.classifyBP(avgSys, avgDia) : null;
+
+    const chartSvg = C.renderBpChartSvg(readings);
+
+    return `
+      <section class="hero-card ${weekly.goalMet ? "tone-optimal" : "tone-wait"}">
+        <div class="hero-kicker">
+          <span>Weekly Requirement (Min 1/Week)</span>
+          <span>${weekly.countThisWeek} / 1</span>
+        </div>
+        <h2 class="hero-headline" style="font-size:1.35rem;">
+          ${weekly.goalMet ? "This Week's Requirement Complete" : "Weekly Blood Pressure Due"}
+        </h2>
+        <p class="hero-sub">
+          ${
+            weekly.goalMet
+              ? `You've logged ${weekly.countThisWeek} reading(s) this week. Feel free to add extra readings (e.g. at peak medication effect).`
+              : "0 readings logged this week. Rest seated for 5 minutes with feet flat before measuring."
+          }
+        </p>
+        <div style="margin-top:12px;">
+          <button type="button" class="btn btn-primary btn-sm" id="btn-bp-add">+ Log Blood Pressure</button>
+        </div>
+      </section>
+
+      ${
+        avgSys != null
+          ? `
+        <div class="grid-2">
+          <div class="stat-card">
+            <div class="stat-label">Average BP</div>
+            <div class="stat-value">${avgSys}/${avgDia}</div>
+            <div class="stat-sub">${esc(avgCat.label)}</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-label">Avg Pulse</div>
+            <div class="stat-value">${avgPulse != null ? `${avgPulse} bpm` : "—"}</div>
+            <div class="stat-sub">${readings.length} total ${readings.length === 1 ? "reading" : "readings"}</div>
+          </div>
+        </div>
+      `
+          : ""
+      }
+
+      <section class="card">
+        <div class="entry-top" style="margin-bottom:8px;">
+          <h3 class="section-heading" style="margin:0;">Blood Pressure Trend</h3>
+          <div class="chart-legend">
+            <span class="legend-item"><span class="legend-dot" style="background:#be123c;"></span>Systolic</span>
+            <span class="legend-item"><span class="legend-dot" style="background:#3b5b92;"></span>Diastolic</span>
+          </div>
+        </div>
+        <div class="chart-wrap">
+          ${
+            chartSvg ||
+            `<p class="field-hint" style="margin:12px 0;">Log at least 2 readings to see your systolic & diastolic trend chart.</p>`
+          }
+        </div>
+      </section>
+
+      <h3 class="section-heading">Recorded Measurements</h3>
+      ${
+        readings.length === 0
+          ? `
+        <div class="empty-state">
+          <div class="empty-title">No blood pressure readings yet</div>
+          <div class="empty-sub">Tap <strong>+ Log Blood Pressure</strong> above to record your systolic, diastolic, and pulse readings.</div>
+        </div>
+      `
+          : readings.map((b) => renderEntryCard({ type: "bp", ts: b.timestamp, item: b }, true)).join("")
+      }
+    `;
+  }
+
+  function renderReportTab() {
+    const s = store.settings;
+    const { start, end } = getReportBounds();
+    const rDoses = store.doses.filter((d) => d.timestamp >= start && d.timestamp <= end);
+    const rCheckIns = store.checkIns.filter((c) => c.timestamp >= start && c.timestamp <= end);
+    const rBps = store.bloodPressures.filter((b) => b.timestamp >= start && b.timestamp <= end);
+    const summary = C.computeReportSummary(rDoses, rCheckIns, rBps, start, end);
+
+    const notifSupported = "Notification" in window;
+    const notifPerm = notifSupported ? Notification.permission : "unsupported";
+
+    return `
+      <section class="card" style="display:flex;flex-direction:column;gap:13px;">
+        <div>
+          <h2 class="section-heading" style="margin:0;">Doctor Check-In Report</h2>
+          <p class="field-hint" style="margin:4px 0 0;">
+            Export a clean clinical PDF (summary metrics, dose-response table, BP trend chart & full log) or a raw CSV spreadsheet.
+          </p>
+        </div>
+
+        <div class="chip-row">
+          ${RANGE_OPTIONS.map(
+            (opt) => `<button type="button" class="chip ${reportRange === opt.key ? "selected" : ""}" data-range="${opt.key}">${opt.label}</button>`
+          ).join("")}
+        </div>
+
+        <div class="kv-list">
+          <div class="kv-row"><span>Report Period</span><span>${esc(C.formatDate(summary.rangeStartMs))} – ${esc(C.formatDate(summary.rangeEndMs))}</span></div>
+          <div class="kv-row"><span>Doses Logged</span><span>${summary.totalDoses}${summary.avgDailyMg != null ? ` (avg ${C.formatMg(summary.avgDailyMg)}/day)` : ""}</span></div>
+          <div class="kv-row"><span>Avg Dose Spacing</span><span>${summary.avgSpacingHours != null ? `${summary.avgSpacingHours.toFixed(1)} hrs` : "—"}</span></div>
+          <div class="kv-row"><span>Symptom Check-Ins</span><span>${summary.totalCheckIns}${summary.avgFocus != null ? ` (avg focus ${summary.avgFocus.toFixed(1)}/5)` : ""}</span></div>
+          <div class="kv-row"><span>Blood Pressure</span><span>${summary.avgSystolic != null ? `Avg ${summary.avgSystolic}/${summary.avgDiastolic} mmHg (${summary.totalBpReadings})` : "0 readings"}</span></div>
+          <div class="kv-row"><span>Weekly BP Compliance</span><span>${summary.weeksMeetingGoal} of ${summary.weeksCovered} week(s) met ≥1/wk</span></div>
+        </div>
+
+        <div class="grid-2">
+          <button type="button" class="btn btn-primary" id="btn-export-pdf">Print / Save PDF</button>
+          <button type="button" class="btn btn-outline" id="btn-export-csv">Export / Share CSV</button>
+        </div>
+      </section>
+
+      <section class="card" style="display:flex;flex-direction:column;gap:14px;">
+        <h2 class="section-heading" style="margin:0;">Spacing & Reminders</h2>
+
+        <div class="field">
+          <label class="field-label">Minimum dose spacing guardrail</label>
+          <span class="field-hint">Warns if you try to log a dose sooner than this interval (applies 24/7 including bedtime).</span>
+          <div class="chip-row">
+            ${[3.0, 3.5, 4.0]
+              .map(
+                (h) => `<button type="button" class="chip ${s.minSpacingHours === h ? "selected" : ""}" data-min-spacing="${h}">${C.formatHoursCompact(h)} hrs</button>`
+              )
+              .join("")}
+          </div>
+        </div>
+
+        <div class="toggle-row">
+          <div>
+            <div class="field-label">Dose window ready alert</div>
+            <div class="field-hint">Target delay for spacing reminder</div>
+          </div>
+          <label class="switch">
+            <input type="checkbox" id="set-dose-alert" ${s.doseReadyAlertEnabled ? "checked" : ""}>
+            <span class="slider"></span>
+          </label>
+        </div>
+        ${
+          s.doseReadyAlertEnabled
+            ? `<div class="chip-row">
+                ${[3.0, 3.5, 4.0, 4.5]
+                  .filter((h) => h >= s.minSpacingHours)
+                  .map(
+                    (h) => `<button type="button" class="chip ${s.doseReadyAlertHours === h ? "selected" : ""}" data-alert-hrs="${h}">After ${C.formatHoursCompact(h)}h</button>`
+                  )
+                  .join("")}
+              </div>`
+            : ""
+        }
+
+        <div class="toggle-row">
+          <div>
+            <div class="field-label">Post-dose check-in nudge</div>
+            <div class="field-hint">Rate focus, mood & side effects near peak effect</div>
+          </div>
+          <label class="switch">
+            <input type="checkbox" id="set-checkin-nudge" ${s.checkInNudgeEnabled ? "checked" : ""}>
+            <span class="slider"></span>
+          </label>
+        </div>
+        ${
+          s.checkInNudgeEnabled
+            ? `<div class="chip-row">
+                ${[
+                  [60, "1 hr"],
+                  [90, "1.5 hrs"],
+                  [120, "2 hrs"]
+                ]
+                  .map(
+                    ([m, lbl]) => `<button type="button" class="chip ${s.checkInNudgeMinutes === m ? "selected" : ""}" data-checkin-min="${m}">${lbl}</button>`
+                  )
+                  .join("")}
+              </div>`
+            : ""
+        }
+
+        <div class="field">
+          <label class="field-label">Weekly blood pressure reminder day</label>
+          <span class="field-hint">Preferred day: ${C.DAY_NAMES[s.weeklyBpReminderDayOfWeek]}. Add to Google Calendar for guaranteed background phone alerts.</span>
+          <div class="chip-row">
+            ${[
+              [1, "Mon"],
+              [2, "Tue"],
+              [3, "Wed"],
+              [4, "Thu"],
+              [5, "Fri"],
+              [6, "Sat"],
+              [7, "Sun"]
+            ]
+              .map(
+                ([num, lbl]) => `<button type="button" class="chip ${s.weeklyBpReminderDayOfWeek === num ? "selected" : ""}" data-bp-day="${num}">${lbl}</button>`
+              )
+              .join("")}
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:4px;">
+            <button type="button" class="btn btn-outline btn-sm" id="btn-weekly-bp-ics">Add Weekly BP to Calendar (.ics)</button>
+            ${
+              notifSupported && notifPerm !== "granted"
+                ? `<button type="button" class="btn btn-outline btn-sm" id="btn-enable-web-notif">Enable In-App Alerts</button>`
+                : ""
+            }
+          </div>
+        </div>
+      </section>
+
+      <section class="card" style="display:flex;flex-direction:column;gap:12px;">
+        <h2 class="section-heading" style="margin:0;">Report Header & Appearance</h2>
+        <div class="field">
+          <label class="field-label" for="set-patient-name">Your Name (optional, printed on PDF/CSV)</label>
+          <input class="input" id="set-patient-name" type="text" value="${esc(s.patientName)}" placeholder="Leave blank if preferred">
+        </div>
+        <div class="field">
+          <label class="field-label" for="set-regimen">Prescribed Regimen Note</label>
+          <input class="input" id="set-regimen" type="text" value="${esc(s.prescriberNote)}">
+        </div>
+        <div class="field">
+          <label class="field-label">Theme</label>
+          <div class="chip-row">
+            ${[
+              ["auto", "System"],
+              ["light", "Light"],
+              ["dark", "Dark"]
+            ]
+              .map(
+                ([k, lbl]) => `<button type="button" class="chip ${s.theme === k ? "selected" : ""}" data-theme-choice="${k}">${lbl}</button>`
+              )
+              .join("")}
+          </div>
+        </div>
+      </section>
+
+      <section class="card" style="display:flex;flex-direction:column;gap:10px;">
+        <h2 class="section-heading" style="margin:0;">Local Backup & Privacy</h2>
+        <p class="field-hint" style="margin:0;">
+          All data stays 100% on your phone's local storage — nothing is ever sent to a server. Save a JSON backup before clearing Chrome data or changing phones.
+        </p>
+        <div class="grid-2">
+          <button type="button" class="btn btn-outline btn-sm" id="btn-backup-json">Export JSON Backup</button>
+          <button type="button" class="btn btn-outline btn-sm" id="btn-restore-json">Restore JSON Backup</button>
+        </div>
+        <input type="file" id="input-restore-file" accept="application/json,.json" hidden>
+      </section>
+    `;
+  }
+
+  function renderEntryCard(ev, showFullDateAndDelete) {
+    const timeStr = showFullDateAndDelete ? C.formatDateTime(ev.ts) : C.formatTime(ev.ts);
+    const delBtn = showFullDateAndDelete
+      ? `<button type="button" class="entry-del" data-del-type="${ev.type}" data-del-id="${ev.item.id}" aria-label="Delete">🗑</button>`
+      : "";
+
+    if (ev.type === "dose") {
+      const d = ev.item;
+      const tags = [];
+      if (d.isBedtimeDose) tags.push("Bedtime dose");
+      if (d.takenWithFood === true) tags.push("With food");
+      if (d.takenWithFood === false) tags.push("Empty stomach");
+      if (d.notes) tags.push(d.notes);
+
+      return `
+        <article class="entry-card" data-edit-type="dose" data-edit-id="${d.id}">
+          <span class="entry-dot dose"></span>
+          <div class="entry-body">
+            <div class="entry-top">
+              <span class="entry-title">Dexamphetamine ${C.formatMg(d.doseMg)}</span>
+              <span class="entry-time">${esc(timeStr)}</span>
+            </div>
+            ${tags.length ? `<div class="entry-meta">${esc(tags.join(" • "))}</div>` : ""}
+          </div>
+          ${delBtn}
+        </article>
+      `;
+    }
+
+    if (ev.type === "checkin") {
+      const c = ev.item;
+      const timing = c.hoursSinceLastDose != null ? ` (+${c.hoursSinceLastDose.toFixed(1)}h post-dose)` : "";
+      const scores = [
+        c.focus != null ? `Focus ${c.focus}/5` : null,
+        c.executive != null ? `Exec ${c.executive}/5` : null,
+        c.calm != null ? `Calm ${c.calm}/5` : null,
+        c.mood != null ? `Mood ${c.mood}/5` : null,
+        c.energy != null ? `Energy ${c.energy}/5` : null
+      ].filter(Boolean);
+      const se = c.sideEffects || [];
+      return `
+        <article class="entry-card" data-edit-type="checkin" data-edit-id="${c.id}">
+          <span class="entry-dot checkin"></span>
+          <div class="entry-body">
+            <div class="entry-top">
+              <span class="entry-title">Check-In${esc(timing)}</span>
+              <span class="entry-time">${esc(timeStr)}</span>
+            </div>
+            ${scores.length ? `<div class="entry-meta" style="color:var(--text);">${esc(scores.join(" • "))}</div>` : ""}
+            <div class="${se.length ? "entry-alert" : "entry-meta"}">
+              ${se.length ? esc(`Side effects (${C.severityLabel(c.severity)}): ${se.join(", ")}`) : "No side effects"}
+            </div>
+            ${c.notes ? `<div class="entry-meta">${esc(c.notes)}</div>` : ""}
+          </div>
+          ${delBtn}
+        </article>
+      `;
+    }
+
+    const b = ev.item;
+    const cat = C.classifyBP(b.systolic, b.diastolic);
+    const meta = [
+      b.pulse != null ? `${b.pulse} bpm` : null,
+      `${b.context || "Resting"} (${b.arm || "Left"} arm)`,
+      b.hoursSinceLastDose != null ? `+${b.hoursSinceLastDose.toFixed(1)}h post-dose` : null
+    ].filter(Boolean);
+    return `
+      <article class="entry-card" data-edit-type="bp" data-edit-id="${b.id}">
+        <span class="entry-dot bp"></span>
+        <div class="entry-body">
+          <div class="entry-top">
+            <span class="entry-title">${b.systolic}/${b.diastolic} mmHg <span class="badge badge-${cat.tone}" style="margin-left:4px;">${esc(cat.short)}</span></span>
+            <span class="entry-time">${esc(timeStr)}</span>
+          </div>
+          <div class="entry-meta">${esc(meta.join(" • "))}</div>
+          ${b.notes ? `<div class="entry-meta">${esc(b.notes)}</div>` : ""}
+        </div>
+        ${delBtn}
+      </article>
+    `;
+  }
+
+  // ---- Event Wiring ----
+
+  function bindRenderedHandlers() {
+    const byId = (id) => document.getElementById(id);
+
+    byId("btn-quick-dose")?.addEventListener("click", () => openDoseSheet(null));
+    byId("btn-quick-checkin")?.addEventListener("click", () => openCheckInSheet(null));
+    byId("btn-banner-bp")?.addEventListener("click", () => openBpSheet(null));
+    byId("btn-bp-add")?.addEventListener("click", () => openBpSheet(null));
+
+    byId("btn-install-pwa")?.addEventListener("click", async () => {
+      if (!deferredInstallPrompt) return;
+      deferredInstallPrompt.prompt();
+      const choice = await deferredInstallPrompt.userChoice;
+      if (choice.outcome === "accepted") {
+        deferredInstallPrompt = null;
+        showToast("Installing DexTrack to Home Screen…");
+        render();
+      }
+    });
+
+    byId("btn-download-dose-ics")?.addEventListener("click", () => {
+      if (!lastLoggedDoseForNudge) return;
+      const ics = C.buildPostDoseIcs(lastLoggedDoseForNudge, store.settings);
+      downloadFile(ics, `DexTrack_Reminders_${Date.now()}.ics`, "text/calendar");
+      showToast("Calendar reminders downloaded — tap to open in Calendar");
+    });
+
+    byId("btn-dismiss-nudge")?.addEventListener("click", () => {
+      lastLoggedDoseForNudge = null;
+      render();
+    });
+
+    document.querySelectorAll("[data-filter]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        logFilter = btn.dataset.filter;
+        render();
+      });
+    });
+
+    document.querySelectorAll("[data-range]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        reportRange = btn.dataset.range;
+        render();
+      });
+    });
+
+    document.querySelectorAll("[data-edit-id]").forEach((card) => {
+      card.addEventListener("click", (e) => {
+        if (e.target.closest(".entry-del")) return;
+        const type = card.dataset.editType;
+        const id = card.dataset.editId;
+        if (type === "dose") openDoseSheet(store.doses.find((d) => d.id === id) || null);
+        else if (type === "checkin") openCheckInSheet(store.checkIns.find((c) => c.id === id) || null);
+        else if (type === "bp") openBpSheet(store.bloodPressures.find((b) => b.id === id) || null);
+      });
+    });
+
+    document.querySelectorAll("[data-del-id]").forEach((btn) => {
+      btn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        if (!window.confirm("Delete this entry permanently?")) return;
+        const type = btn.dataset.delType;
+        const id = btn.dataset.delId;
+        if (type === "dose") store.doses = store.doses.filter((d) => d.id !== id);
+        else if (type === "checkin") store.checkIns = store.checkIns.filter((c) => c.id !== id);
+        else if (type === "bp") store.bloodPressures = store.bloodPressures.filter((b) => b.id !== id);
+        saveStore();
+        showToast("Entry deleted");
+        render();
+      });
+    });
+
+    // Report Exports
+    byId("btn-export-pdf")?.addEventListener("click", exportDoctorPdf);
+    byId("btn-export-csv")?.addEventListener("click", exportDoctorCsv);
+
+    // Settings
+    document.querySelectorAll("[data-min-spacing]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const val = parseFloat(btn.dataset.minSpacing);
+        store.settings.minSpacingHours = val;
+        store.settings.doseReadyAlertHours = Math.max(val, store.settings.doseReadyAlertHours);
+        saveStore();
+        render();
+      });
+    });
+
+    byId("set-dose-alert")?.addEventListener("change", (e) => {
+      store.settings.doseReadyAlertEnabled = e.target.checked;
+      saveStore();
+      render();
+    });
+
+    document.querySelectorAll("[data-alert-hrs]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        store.settings.doseReadyAlertHours = parseFloat(btn.dataset.alertHrs);
+        saveStore();
+        render();
+      });
+    });
+
+    byId("set-checkin-nudge")?.addEventListener("change", (e) => {
+      store.settings.checkInNudgeEnabled = e.target.checked;
+      saveStore();
+      render();
+    });
+
+    document.querySelectorAll("[data-checkin-min]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        store.settings.checkInNudgeMinutes = parseInt(btn.dataset.checkinMin, 10);
+        saveStore();
+        render();
+      });
+    });
+
+    document.querySelectorAll("[data-bp-day]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        store.settings.weeklyBpReminderDayOfWeek = parseInt(btn.dataset.bpDay, 10);
+        saveStore();
+        render();
+      });
+    });
+
+    byId("btn-weekly-bp-ics")?.addEventListener("click", () => {
+      const ics = C.buildWeeklyBpIcs(store.settings.weeklyBpReminderDayOfWeek);
+      downloadFile(ics, "DexTrack_Weekly_BP_Reminder.ics", "text/calendar");
+      showToast("Weekly BP calendar reminder downloaded");
+    });
+
+    byId("btn-enable-web-notif")?.addEventListener("click", async () => {
+      if (!("Notification" in window)) return;
+      const res = await Notification.requestPermission();
+      showToast(res === "granted" ? "In-app notifications enabled" : "Notifications not granted");
+      render();
+    });
+
+    byId("set-patient-name")?.addEventListener("input", (e) => {
+      store.settings.patientName = e.target.value;
+      saveStore();
+    });
+
+    byId("set-regimen")?.addEventListener("input", (e) => {
+      store.settings.prescriberNote = e.target.value;
+      saveStore();
+    });
+
+    document.querySelectorAll("[data-theme-choice]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        store.settings.theme = btn.dataset.themeChoice;
+        saveStore();
+        render();
+      });
+    });
+
+    byId("btn-backup-json")?.addEventListener("click", () => {
+      const stamp = new Date().toISOString().slice(0, 10);
+      downloadFile(JSON.stringify(store, null, 2), `DexTrack_Backup_${stamp}.json`, "application/json");
+      showToast("Local JSON backup downloaded");
+    });
+
+    byId("btn-restore-json")?.addEventListener("click", () => {
+      byId("input-restore-file")?.click();
+    });
+
+    byId("input-restore-file")?.addEventListener("change", (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        try {
+          const parsed = JSON.parse(String(reader.result));
+          if (!Array.isArray(parsed.doses) || !Array.isArray(parsed.bloodPressures)) {
+            throw new Error("Invalid backup format");
+          }
+          store = {
+            doses: parsed.doses,
+            checkIns: Array.isArray(parsed.checkIns) ? parsed.checkIns : [],
+            bloodPressures: parsed.bloodPressures,
+            settings: { ...DEFAULT_SETTINGS, ...(parsed.settings || {}) }
+          };
+          saveStore();
+          showToast("Backup restored successfully");
+          render();
+        } catch (err) {
+          showToast(`Restore failed: ${err.message}`);
+        }
+      };
+      reader.readAsText(file);
+    });
+  }
+
+  // ---- Bottom Sheet Helpers ----
+
+  function openSheet(html, onMount) {
+    const backdrop = document.getElementById("modal-backdrop");
+    const sheet = document.getElementById("modal-sheet");
+    sheet.innerHTML = `<div class="sheet-handle"></div>${html}`;
+    backdrop.classList.remove("hidden");
+    onMount(sheet);
+  }
+
+  function closeSheet() {
+    document.getElementById("modal-backdrop").classList.add("hidden");
+  }
+
+  function openDoseSheet(existing) {
+    let selectedMg = existing ? existing.doseMg : 5.0;
+    let useCustom = existing != null && !C.QUICK_DOSES.includes(existing.doseMg);
+    let ts = existing ? existing.timestamp : Date.now();
+    let takenWithFood = existing ? existing.takenWithFood : null;
+    const hr = new Date().getHours();
+    let isBedtime = existing ? Boolean(existing.isBedtimeDose) : hr >= 20 || hr < 4;
+    let notes = existing ? existing.notes || "" : "";
+
+    function renderSheet() {
+      const conflict = C.findSpacingConflict(ts, store.doses, store.settings.minSpacingHours, existing?.id);
+      const conflictHtml = conflict
+        ? `
+          <div class="warning-box">
+            <strong>Spacing notice:</strong> Only ${conflict.gapHours.toFixed(1)} hrs from ${C.formatMg(conflict.dose.doseMg)} at ${C.formatTime(conflict.dose.timestamp)} (guardrail: ${C.formatHoursCompact(store.settings.minSpacingHours)} hrs).
+          </div>
+        `
+        : "";
+
+      openSheet(
+        `
+        <h2 class="sheet-title">${existing ? "Edit Dose" : "Log Dexamphetamine Dose"}</h2>
+        ${conflictHtml}
+
+        <div class="field">
+          <label class="field-label">Dosage (prescribed range: 2.5–7.5 mg)</label>
+          <div class="chip-row">
+            ${C.QUICK_DOSES.map(
+              (mg) => `<button type="button" class="chip ${!useCustom && selectedMg === mg ? "selected" : ""}" data-mg="${mg}">${C.formatMg(mg)}</button>`
+            ).join("")}
+            <button type="button" class="chip ${useCustom ? "selected" : ""}" id="dose-custom-toggle">Custom</button>
+          </div>
+          ${
+            useCustom
+              ? `<input class="input" id="dose-custom-input" type="number" step="0.25" min="0.5" max="50" value="${selectedMg || ""}" placeholder="e.g. 3.75">`
+              : ""
+          }
+        </div>
+
+        <div class="field">
+          <label class="field-label" for="dose-dt">Time taken</label>
+          <input class="input" id="dose-dt" type="datetime-local" value="${C.toDatetimeLocalValue(ts)}">
+          <div class="chip-row">
+            <button type="button" class="chip" data-offset="0">Now</button>
+            <button type="button" class="chip" data-offset="15">-15m</button>
+            <button type="button" class="chip" data-offset="30">-30m</button>
+            <button type="button" class="chip" data-offset="60">-1h</button>
+          </div>
+        </div>
+
+        <div class="field">
+          <label class="field-label">Food context (optional)</label>
+          <div class="chip-row">
+            <button type="button" class="chip ${takenWithFood === true ? "selected" : ""}" data-food="yes">With food</button>
+            <button type="button" class="chip ${takenWithFood === false ? "selected" : ""}" data-food="no">Empty stomach</button>
+          </div>
+        </div>
+
+        <div class="toggle-row">
+          <label for="dose-bedtime" style="cursor:pointer;flex:1;">
+            <div class="field-label">Bedtime dose</div>
+            <div class="field-hint">Allowed anytime when spaced ≥${C.formatHoursCompact(store.settings.minSpacingHours)}h</div>
+          </label>
+          <label class="switch">
+            <input type="checkbox" id="dose-bedtime" ${isBedtime ? "checked" : ""}>
+            <span class="slider"></span>
+          </label>
+        </div>
+
+        <div class="field">
+          <label class="field-label" for="dose-notes">Notes (optional)</label>
+          <textarea class="textarea" id="dose-notes" placeholder="e.g. Took before focused work, felt calm beforehand…">${esc(notes)}</textarea>
+        </div>
+
+        <div class="grid-2">
+          <button type="button" class="btn btn-outline" id="sheet-cancel">Cancel</button>
+          <button type="button" class="btn btn-primary" id="sheet-save">${existing ? "Update Dose" : "Save Dose"}</button>
+        </div>
+        `,
+        (sheet) => {
+          sheet.querySelectorAll("[data-mg]").forEach((btn) => {
+            btn.addEventListener("click", () => {
+              useCustom = false;
+              selectedMg = parseFloat(btn.dataset.mg);
+              renderSheet();
+            });
+          });
+          sheet.querySelector("#dose-custom-toggle")?.addEventListener("click", () => {
+            useCustom = true;
+            renderSheet();
+          });
+          sheet.querySelector("#dose-custom-input")?.addEventListener("input", (e) => {
+            selectedMg = parseFloat(e.target.value);
+          });
+          sheet.querySelector("#dose-dt")?.addEventListener("change", (e) => {
+            const parsed = new Date(e.target.value).getTime();
+            if (Number.isFinite(parsed)) {
+              ts = parsed;
+              renderSheet();
+            }
+          });
+          sheet.querySelectorAll("[data-offset]").forEach((btn) => {
+            btn.addEventListener("click", () => {
+              ts = Date.now() - parseInt(btn.dataset.offset, 10) * 60000;
+              renderSheet();
+            });
+          });
+          sheet.querySelectorAll("[data-food]").forEach((btn) => {
+            btn.addEventListener("click", () => {
+              const target = btn.dataset.food === "yes";
+              takenWithFood = takenWithFood === target ? null : target;
+              renderSheet();
+            });
+          });
+          sheet.querySelector("#dose-bedtime")?.addEventListener("change", (e) => {
+            isBedtime = e.target.checked;
+          });
+          sheet.querySelector("#dose-notes")?.addEventListener("input", (e) => {
+            notes = e.target.value;
+          });
+          sheet.querySelector("#sheet-cancel")?.addEventListener("click", closeSheet);
+          sheet.querySelector("#sheet-save")?.addEventListener("click", () => {
+            if (!Number.isFinite(selectedMg) || selectedMg <= 0 || selectedMg > 50) {
+              showToast("Enter a valid dosage in mg");
+              return;
+            }
+            const warnings = [];
+            const c = C.findSpacingConflict(ts, store.doses, store.settings.minSpacingHours, existing?.id);
+            if (c) {
+              warnings.push(
+                `This is only ${c.gapHours.toFixed(1)} hrs from your ${C.formatMg(c.dose.doseMg)} dose at ${C.formatTime(c.dose.timestamp)} (guardrail: ${C.formatHoursCompact(store.settings.minSpacingHours)} hrs).`
+              );
+            }
+            if (selectedMg < 2.5 || selectedMg > 7.5) {
+              warnings.push(`${C.formatMg(selectedMg)} is outside your usual 2.5–7.5 mg range.`);
+            }
+            if (warnings.length && !window.confirm(`${warnings.join("\n\n")}\n\nLog anyway?`)) {
+              return;
+            }
+
+            const entry = {
+              id: existing ? existing.id : uid(),
+              timestamp: ts,
+              doseMg: selectedMg,
+              takenWithFood,
+              isBedtimeDose: isBedtime,
+              notes: notes.trim()
+            };
+            if (existing) {
+              store.doses = store.doses.map((d) => (d.id === existing.id ? entry : d));
+            } else {
+              store.doses.push(entry);
+              lastLoggedDoseForNudge = entry;
+              scheduleForegroundNotifications(entry);
+            }
+            saveStore();
+            closeSheet();
+            showToast(existing ? "Dose updated" : `Logged ${C.formatMg(selectedMg)} dose`);
+            render();
+          });
+        }
+      );
+    }
+
+    renderSheet();
+  }
+
+  function openCheckInSheet(existing) {
+    let ts = existing ? existing.timestamp : Date.now();
+    const scores = {
+      focus: existing?.focus ?? null,
+      executive: existing?.executive ?? null,
+      calm: existing?.calm ?? null,
+      mood: existing?.mood ?? null,
+      energy: existing?.energy ?? null
+    };
+    let selectedEffects = existing ? [...(existing.sideEffects || [])] : [];
+    let severity = existing?.severity || 1;
+    let notes = existing ? existing.notes || "" : "";
+
+    const metrics = [
+      ["focus", "Focus & Attention", "Scattered", "Sharp"],
+      ["executive", "Task Initiation / Follow-through", "Stuck", "Flowing"],
+      ["calm", "Calm / Quiet Mind", "Restless", "Calm"],
+      ["mood", "Mood & Emotional Balance", "Low / Edgy", "Steady / Good"],
+      ["energy", "Energy & Alertness", "Sluggish", "Alert"]
+    ];
+
+    function renderSheet() {
+      const priorDose = getLatestDose(ts);
+      const hrsSince = priorDose ? (ts - priorDose.timestamp) / 3600000 : null;
+      const linkedBanner =
+        priorDose && hrsSince >= 0 && hrsSince <= 12
+          ? `<div class="field-hint" style="color:var(--primary);font-weight:600;">Linked to ${C.formatMg(priorDose.doseMg)} dose (${hrsSince.toFixed(1)} hrs ago)</div>`
+          : "";
+
+      const allChips = [...new Set([...C.SIDE_EFFECTS, ...selectedEffects])];
+
+      openSheet(
+        `
+        <div>
+          <h2 class="sheet-title">${existing ? "Edit Check-In" : "Symptoms & Side Effects"}</h2>
+          ${linkedBanner}
+        </div>
+
+        <div class="field">
+          <label class="field-label" for="ci-dt">Check-in time</label>
+          <input class="input" id="ci-dt" type="datetime-local" value="${C.toDatetimeLocalValue(ts)}">
+          <div class="chip-row">
+            <button type="button" class="chip" data-ci-offset="0">Now</button>
+            <button type="button" class="chip" data-ci-offset="15">-15m</button>
+            <button type="button" class="chip" data-ci-offset="30">-30m</button>
+            <button type="button" class="chip" data-ci-offset="60">-1h</button>
+          </div>
+        </div>
+
+        ${metrics
+          .map(
+            ([key, label, low, high]) => `
+          <div class="rating-group">
+            <div class="rating-header">
+              <span>${label}</span>
+              <span style="color:${scores[key] ? "var(--primary)" : "var(--text-muted)"};">${scores[key] ? `${scores[key]} / 5` : "Tap to rate"}</span>
+            </div>
+            <div class="rating-pills">
+              ${[1, 2, 3, 4, 5]
+                .map(
+                  (n) => `<button type="button" class="rating-pill ${scores[key] === n ? "active" : ""}" data-metric="${key}" data-val="${n}">${n}</button>`
+                )
+                .join("")}
+            </div>
+            <div class="rating-scale"><span>${low}</span><span>${high}</span></div>
+          </div>
+        `
+          )
+          .join("")}
+
+        <div class="field">
+          <label class="field-label">Side effects (tap any you notice)</label>
+          <div class="chip-row">
+            <button type="button" class="chip ${selectedEffects.length === 0 ? "selected" : ""}" id="ci-se-none">None</button>
+            ${allChips
+              .map(
+                (se) => `<button type="button" class="chip ${selectedEffects.includes(se) ? "selected" : ""}" data-se="${esc(se)}">${esc(se)}</button>`
+              )
+              .join("")}
+          </div>
+          <div style="display:flex;gap:8px;margin-top:4px;">
+            <input class="input" id="ci-custom-se" type="text" placeholder="Other side effect…">
+            <button type="button" class="btn btn-outline btn-sm" id="ci-add-se">Add</button>
+          </div>
+        </div>
+
+        ${
+          selectedEffects.length > 0
+            ? `
+          <div class="field">
+            <label class="field-label">Overall side effect severity</label>
+            <div class="chip-row">
+              ${[
+                [1, "Mild"],
+                [2, "Moderate"],
+                [3, "Severe"]
+              ]
+                .map(
+                  ([lvl, lbl]) => `<button type="button" class="chip ${severity === lvl ? "selected" : ""}" data-sev="${lvl}">${lbl}</button>`
+                )
+                .join("")}
+            </div>
+          </div>
+        `
+            : ""
+        }
+
+        <div class="field">
+          <label class="field-label" for="ci-notes">Notes (optional)</label>
+          <textarea class="textarea" id="ci-notes" placeholder="e.g. Smooth onset, noticed mild jaw tension, slept fine after bedtime dose…">${esc(notes)}</textarea>
+        </div>
+
+        <div class="grid-2">
+          <button type="button" class="btn btn-outline" id="sheet-cancel">Cancel</button>
+          <button type="button" class="btn btn-primary" id="sheet-save">${existing ? "Update" : "Save Check-In"}</button>
+        </div>
+        `,
+        (sheet) => {
+          sheet.querySelector("#ci-dt")?.addEventListener("change", (e) => {
+            const p = new Date(e.target.value).getTime();
+            if (Number.isFinite(p)) {
+              ts = p;
+              renderSheet();
+            }
+          });
+          sheet.querySelectorAll("[data-ci-offset]").forEach((btn) => {
+            btn.addEventListener("click", () => {
+              ts = Date.now() - parseInt(btn.dataset.ciOffset, 10) * 60000;
+              renderSheet();
+            });
+          });
+          sheet.querySelectorAll("[data-metric]").forEach((btn) => {
+            btn.addEventListener("click", () => {
+              const k = btn.dataset.metric;
+              const v = parseInt(btn.dataset.val, 10);
+              scores[k] = scores[k] === v ? null : v;
+              renderSheet();
+            });
+          });
+          sheet.querySelector("#ci-se-none")?.addEventListener("click", () => {
+            selectedEffects = [];
+            renderSheet();
+          });
+          sheet.querySelectorAll("[data-se]").forEach((btn) => {
+            btn.addEventListener("click", () => {
+              const se = btn.dataset.se;
+              if (selectedEffects.includes(se)) {
+                selectedEffects = selectedEffects.filter((x) => x !== se);
+              } else {
+                selectedEffects.push(se);
+              }
+              renderSheet();
+            });
+          });
+          sheet.querySelector("#ci-add-se")?.addEventListener("click", () => {
+            const inp = sheet.querySelector("#ci-custom-se");
+            const val = inp.value.trim();
+            if (val && !selectedEffects.includes(val)) {
+              selectedEffects.push(val);
+              renderSheet();
+            }
+          });
+          sheet.querySelectorAll("[data-sev]").forEach((btn) => {
+            btn.addEventListener("click", () => {
+              severity = parseInt(btn.dataset.sev, 10);
+              renderSheet();
+            });
+          });
+          sheet.querySelector("#ci-notes")?.addEventListener("input", (e) => {
+            notes = e.target.value;
+          });
+          sheet.querySelector("#sheet-cancel")?.addEventListener("click", closeSheet);
+          sheet.querySelector("#sheet-save")?.addEventListener("click", () => {
+            const prior = getLatestDose(ts);
+            const hrs = prior ? (ts - prior.timestamp) / 3600000 : null;
+            const validHrs = hrs != null && hrs >= 0 && hrs <= 12 ? hrs : null;
+
+            const entry = {
+              id: existing ? existing.id : uid(),
+              timestamp: ts,
+              linkedDoseId: validHrs != null ? prior.id : null,
+              hoursSinceLastDose: validHrs,
+              focus: scores.focus,
+              executive: scores.executive,
+              calm: scores.calm,
+              mood: scores.mood,
+              energy: scores.energy,
+              sideEffects: [...selectedEffects],
+              severity: selectedEffects.length ? severity : 0,
+              notes: notes.trim()
+            };
+            if (existing) {
+              store.checkIns = store.checkIns.map((c) => (c.id === existing.id ? entry : c));
+            } else {
+              store.checkIns.push(entry);
+            }
+            saveStore();
+            closeSheet();
+            showToast(existing ? "Check-in updated" : "Check-in saved");
+            render();
+          });
+        }
+      );
+    }
+
+    renderSheet();
+  }
+
+  function openBpSheet(existing) {
+    let sys = existing ? String(existing.systolic) : "";
+    let dia = existing ? String(existing.diastolic) : "";
+    let pulse = existing?.pulse != null ? String(existing.pulse) : "";
+    let context = existing?.context || "Resting";
+    let arm = existing?.arm || "Left";
+    let ts = existing ? existing.timestamp : Date.now();
+    let notes = existing?.notes || "";
+
+    function renderSheet() {
+      const sNum = parseInt(sys, 10);
+      const dNum = parseInt(dia, 10);
+      const cat = Number.isFinite(sNum) && Number.isFinite(dNum) && sNum > dNum ? C.classifyBP(sNum, dNum) : null;
+
+      openSheet(
+        `
+        <div class="entry-top">
+          <h2 class="sheet-title">${existing ? "Edit Blood Pressure" : "Log Blood Pressure"}</h2>
+          ${cat ? `<span class="badge badge-${cat.tone}" id="bp-live-badge">${esc(cat.label)}</span>` : `<span id="bp-live-badge"></span>`}
+        </div>
+
+        <div class="grid-2">
+          <div class="field">
+            <label class="field-label" for="bp-sys">Systolic (mmHg)</label>
+            <input class="input" id="bp-sys" type="number" inputmode="numeric" min="60" max="260" placeholder="118" value="${esc(sys)}">
+          </div>
+          <div class="field">
+            <label class="field-label" for="bp-dia">Diastolic (mmHg)</label>
+            <input class="input" id="bp-dia" type="number" inputmode="numeric" min="35" max="160" placeholder="76" value="${esc(dia)}">
+          </div>
+        </div>
+
+        <div class="field">
+          <label class="field-label" for="bp-pulse">Pulse / Heart Rate (bpm, optional)</label>
+          <input class="input" id="bp-pulse" type="number" inputmode="numeric" min="30" max="230" placeholder="72" value="${esc(pulse)}">
+        </div>
+
+        <div class="field">
+          <label class="field-label" for="bp-dt">Measurement time</label>
+          <input class="input" id="bp-dt" type="datetime-local" value="${C.toDatetimeLocalValue(ts)}">
+          <div class="chip-row">
+            <button type="button" class="chip" data-bp-offset="0">Now</button>
+            <button type="button" class="chip" data-bp-offset="15">-15m</button>
+            <button type="button" class="chip" data-bp-offset="30">-30m</button>
+          </div>
+        </div>
+
+        <div class="field">
+          <label class="field-label">Context</label>
+          <div class="chip-row">
+            ${C.BP_CONTEXTS.map(
+              (ctx) => `<button type="button" class="chip ${context === ctx ? "selected" : ""}" data-bp-ctx="${esc(ctx)}">${esc(ctx)}</button>`
+            ).join("")}
+          </div>
+        </div>
+
+        <div class="field">
+          <label class="field-label">Arm</label>
+          <div class="chip-row">
+            ${C.BP_ARMS.map(
+              (a) => `<button type="button" class="chip ${arm === a ? "selected" : ""}" data-bp-arm="${a}">${a} arm</button>`
+            ).join("")}
+          </div>
+        </div>
+
+        <div class="field">
+          <label class="field-label" for="bp-notes">Notes (optional)</label>
+          <textarea class="textarea" id="bp-notes" placeholder="e.g. Rested 5 minutes seated, after morning coffee…">${esc(notes)}</textarea>
+        </div>
+
+        <p class="field-hint" style="margin:0;">
+          Rest seated 5 minutes with feet flat and arm supported at heart level. Categories are informational — share trends with your doctor.
+        </p>
+
+        <div class="grid-2">
+          <button type="button" class="btn btn-outline" id="sheet-cancel">Cancel</button>
+          <button type="button" class="btn btn-primary" id="sheet-save">${existing ? "Update" : "Save Reading"}</button>
+        </div>
+        `,
+        (sheet) => {
+          function updateLiveBadge() {
+            const sn = parseInt(sys, 10);
+            const dn = parseInt(dia, 10);
+            const badge = sheet.querySelector("#bp-live-badge");
+            if (!badge) return;
+            if (Number.isFinite(sn) && Number.isFinite(dn) && sn > dn) {
+              const c = C.classifyBP(sn, dn);
+              badge.className = `badge badge-${c.tone}`;
+              badge.textContent = c.label;
+            } else {
+              badge.className = "";
+              badge.textContent = "";
+            }
+          }
+
+          sheet.querySelector("#bp-sys")?.addEventListener("input", (e) => {
+            sys = e.target.value;
+            updateLiveBadge();
+          });
+          sheet.querySelector("#bp-dia")?.addEventListener("input", (e) => {
+            dia = e.target.value;
+            updateLiveBadge();
+          });
+          sheet.querySelector("#bp-pulse")?.addEventListener("input", (e) => {
+            pulse = e.target.value;
+          });
+          sheet.querySelector("#bp-dt")?.addEventListener("change", (e) => {
+            const p = new Date(e.target.value).getTime();
+            if (Number.isFinite(p)) ts = p;
+          });
+          sheet.querySelectorAll("[data-bp-offset]").forEach((btn) => {
+            btn.addEventListener("click", () => {
+              ts = Date.now() - parseInt(btn.dataset.bpOffset, 10) * 60000;
+              renderSheet();
+            });
+          });
+          sheet.querySelectorAll("[data-bp-ctx]").forEach((btn) => {
+            btn.addEventListener("click", () => {
+              context = btn.dataset.bpCtx;
+              renderSheet();
+            });
+          });
+          sheet.querySelectorAll("[data-bp-arm]").forEach((btn) => {
+            btn.addEventListener("click", () => {
+              arm = btn.dataset.bpArm;
+              renderSheet();
+            });
+          });
+          sheet.querySelector("#bp-notes")?.addEventListener("input", (e) => {
+            notes = e.target.value;
+          });
+          sheet.querySelector("#sheet-cancel")?.addEventListener("click", closeSheet);
+          sheet.querySelector("#sheet-save")?.addEventListener("click", () => {
+            const sn = parseInt(sys, 10);
+            const dn = parseInt(dia, 10);
+            const pn = pulse.trim() === "" ? null : parseInt(pulse, 10);
+            if (!Number.isFinite(sn) || !Number.isFinite(dn) || sn < 60 || sn > 260 || dn < 35 || dn > 160 || sn <= dn) {
+              showToast("Enter valid systolic & diastolic readings (systolic > diastolic)");
+              return;
+            }
+            if (pn != null && (!Number.isFinite(pn) || pn < 30 || pn > 230)) {
+              showToast("Enter a valid pulse (30–230 bpm) or leave blank");
+              return;
+            }
+
+            const prior = getLatestDose(ts);
+            const hrs = prior ? (ts - prior.timestamp) / 3600000 : null;
+            const validHrs = hrs != null && hrs >= 0 && hrs <= 12 ? hrs : null;
+
+            const entry = {
+              id: existing ? existing.id : uid(),
+              timestamp: ts,
+              systolic: sn,
+              diastolic: dn,
+              pulse: pn,
+              context,
+              arm,
+              hoursSinceLastDose: validHrs,
+              notes: notes.trim()
+            };
+            if (existing) {
+              store.bloodPressures = store.bloodPressures.map((b) => (b.id === existing.id ? entry : b));
+            } else {
+              store.bloodPressures.push(entry);
+            }
+            saveStore();
+            closeSheet();
+            showToast(`Saved blood pressure (${sn}/${dn})`);
+            render();
+          });
+        }
+      );
+    }
+
+    renderSheet();
+  }
+
+  // ---- Exports ----
+
+  function downloadFile(content, filename, mimeType) {
+    const blob = new Blob([content], { type: mimeType });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 4000);
+  }
+
+  async function exportDoctorCsv() {
+    const { start, end } = getReportBounds();
+    const doses = store.doses.filter((d) => d.timestamp >= start && d.timestamp <= end);
+    const checkIns = store.checkIns.filter((c) => c.timestamp >= start && c.timestamp <= end);
+    const bps = store.bloodPressures.filter((b) => b.timestamp >= start && b.timestamp <= end);
+    const csv = C.generateCsv(doses, checkIns, bps, start, end, store.settings);
+    const stamp = new Date().toISOString().slice(0, 10);
+    const filename = `DexTrack_Report_${stamp}.csv`;
+
+    try {
+      const file = new File([csv], filename, { type: "text/csv" });
+      if (navigator.canShare && navigator.canShare({ files: [file] })) {
+        await navigator.share({
+          title: "Dexamphetamine Tracking Data (CSV)",
+          files: [file]
+        });
+        return;
+      }
+    } catch (_err) {
+      // User canceled share or unsupported; fall back to direct download
+    }
+
+    downloadFile(csv, filename, "text/csv;charset=utf-8");
+    showToast(`Downloaded ${filename}`);
+  }
+
+  function exportDoctorPdf() {
+    const { start, end } = getReportBounds();
+    const doses = store.doses.filter((d) => d.timestamp >= start && d.timestamp <= end).sort((a, b) => a.timestamp - b.timestamp);
+    const checkIns = store.checkIns.filter((c) => c.timestamp >= start && c.timestamp <= end).sort((a, b) => a.timestamp - b.timestamp);
+    const bps = store.bloodPressures.filter((b) => b.timestamp >= start && b.timestamp <= end).sort((a, b) => a.timestamp - b.timestamp);
+    const summary = C.computeReportSummary(doses, checkIns, bps, start, end);
+    const s = store.settings;
+
+    const doseBreakdown = summary.doseCounts.length
+      ? summary.doseCounts.map(([mg, cnt]) => `${C.formatMg(mg)}: ${cnt}`).join(" • ")
+      : "No doses logged";
+
+    const topSe = summary.sideEffectFrequencies.length
+      ? "Top side effects: " + summary.sideEffectFrequencies.slice(0, 3).map(([k, v]) => `${k} (${v})`).join(", ")
+      : `No side effects reported in ${summary.totalCheckIns} check-ins`;
+
+    const symptomAvgLine = [
+      summary.avgFocus != null ? `Focus ${summary.avgFocus.toFixed(1)}` : null,
+      summary.avgCalm != null ? `Calm ${summary.avgCalm.toFixed(1)}` : null,
+      summary.avgMood != null ? `Mood ${summary.avgMood.toFixed(1)}` : null
+    ].filter(Boolean).join(" / ") || `${summary.totalCheckIns} check-ins`;
+
+    const spacingByDoseId = new Map();
+    for (let i = 1; i < doses.length; i++) {
+      spacingByDoseId.set(doses[i].id, (doses[i].timestamp - doses[i - 1].timestamp) / 3600000);
+    }
+
+    const chrono = [
+      ...doses.map((d) => {
+        const gap = spacingByDoseId.get(d.id);
+        const gapTxt = gap == null ? "First" : gap <= 24 ? `+${gap.toFixed(1)}h gap` : ">24h gap";
+        const tags = [];
+        if (d.isBedtimeDose) tags.push("Bedtime dose");
+        if (d.takenWithFood === true) tags.push("With food");
+        if (d.takenWithFood === false) tags.push("Empty stomach");
+        if (d.notes) tags.push(d.notes);
+        return { ts: d.timestamp, type: "DOSE", primary: C.formatMg(d.doseMg), timing: gapTxt, details: tags.join(" • ") || "—" };
+      }),
+      ...checkIns.map((c) => {
+        const sc = [
+          c.focus != null ? `Foc:${c.focus}` : null,
+          c.executive != null ? `Exec:${c.executive}` : null,
+          c.calm != null ? `Calm:${c.calm}` : null,
+          c.mood != null ? `Mood:${c.mood}` : null,
+          c.energy != null ? `Eng:${c.energy}` : null
+        ].filter(Boolean).join(" ");
+        const se = c.sideEffects || [];
+        const seTxt = se.length ? `Side effects (${C.severityLabel(c.severity)}): ${se.join(", ")}` : "Side effects: None";
+        return {
+          ts: c.timestamp,
+          type: "CHECK-IN",
+          primary: sc || "Check-in",
+          timing: c.hoursSinceLastDose != null ? `+${c.hoursSinceLastDose.toFixed(1)}h post` : "Baseline",
+          details: [seTxt, c.notes].filter(Boolean).join(" • ")
+        };
+      })
+    ].sort((a, b) => a.ts - b.ts);
+
+    const bpChartSvg = C.renderBpChartSvg(bps, { width: 560, height: 145 });
+
+    const container = document.getElementById("print-report");
+    container.innerHTML = `
+      <div class="pr-header">
+        <h1>Dexamphetamine Medication & Health Report</h1>
+        <p>Period: ${esc(C.formatDate(summary.rangeStartMs))} – ${esc(C.formatDate(summary.rangeEndMs))}${s.patientName ? `   |   Patient: ${esc(s.patientName)}` : ""}</p>
+        <p>Regimen: ${esc(s.prescriberNote)}   |   Generated: ${esc(C.formatDate(Date.now()))}</p>
+      </div>
+
+      <div class="pr-section">
+        <h2>1. Clinical Summary</h2>
+        <div class="pr-grid">
+          <div class="pr-card">
+            <div class="pr-card-k">Dosage Overview</div>
+            <div class="pr-card-v">${summary.totalDoses} doses (${summary.avgDailyMg != null ? `${summary.avgDailyMg.toFixed(1)} mg/day` : "—"})</div>
+            <div class="pr-card-s">${esc(doseBreakdown)}</div>
+          </div>
+          <div class="pr-card">
+            <div class="pr-card-k">Dose Spacing</div>
+            <div class="pr-card-v">${summary.avgSpacingHours != null ? `Avg ${summary.avgSpacingHours.toFixed(1)} hrs` : "—"}</div>
+            <div class="pr-card-s">${summary.minSpacingHours != null ? `Shortest gap: ${summary.minSpacingHours.toFixed(1)} hrs` : "Target spacing: 3–5 hrs"}${summary.bedtimeDoseCount ? ` • ${summary.bedtimeDoseCount} bedtime` : ""}</div>
+          </div>
+          <div class="pr-card">
+            <div class="pr-card-k">Blood Pressure & Pulse</div>
+            <div class="pr-card-v">${summary.avgSystolic != null ? `${summary.avgSystolic}/${summary.avgDiastolic} mmHg` : "No readings"}</div>
+            <div class="pr-card-s">${summary.totalBpReadings} readings${summary.avgPulse != null ? ` • Avg pulse ${summary.avgPulse} bpm` : ""} • Weekly goal: ${summary.weeksMeetingGoal}/${summary.weeksCovered} wks</div>
+          </div>
+          <div class="pr-card">
+            <div class="pr-card-k">Symptoms (1–5) & Side Effects</div>
+            <div class="pr-card-v">${esc(symptomAvgLine)}</div>
+            <div class="pr-card-s">${esc(topSe)}</div>
+          </div>
+        </div>
+      </div>
+
+      ${
+        summary.doseInsights.length
+          ? `
+        <div class="pr-section">
+          <h2>2. Dose-Response Comparison (by Dosage)</h2>
+          <table class="pr-table">
+            <thead>
+              <tr><th>Dose</th><th>Count</th><th>Focus</th><th>Exec</th><th>Calm</th><th>Mood</th><th>Most Reported Side Effects</th></tr>
+            </thead>
+            <tbody>
+              ${summary.doseInsights
+                .map(
+                  (b) => `
+                <tr>
+                  <td><strong>${esc(b.doseLabel)}</strong></td>
+                  <td>${b.doseCount}</td>
+                  <td>${b.avgFocus != null ? `${b.avgFocus.toFixed(1)}/5` : "—"}</td>
+                  <td>${b.avgExecutive != null ? `${b.avgExecutive.toFixed(1)}/5` : "—"}</td>
+                  <td>${b.avgCalm != null ? `${b.avgCalm.toFixed(1)}/5` : "—"}</td>
+                  <td>${b.avgMood != null ? `${b.avgMood.toFixed(1)}/5` : "—"}</td>
+                  <td>${b.topSideEffects.length ? esc(b.topSideEffects.map(([k, v]) => `${k} (${v})`).join(", ")) : "None reported"}</td>
+                </tr>
+              `
+                )
+                .join("")}
+            </tbody>
+          </table>
+        </div>
+      `
+          : ""
+      }
+
+      <div class="pr-section">
+        <h2>3. Blood Pressure & Heart Rate Log</h2>
+        ${bpChartSvg ? `<div style="margin-bottom:8px;">${bpChartSvg}</div>` : ""}
+        ${
+          bps.length === 0
+            ? `<p style="color:#475569;font-size:9pt;">No blood pressure readings recorded during this period.</p>`
+            : `
+          <table class="pr-table">
+            <thead>
+              <tr><th>Date / Time</th><th>BP (mmHg)</th><th>Pulse</th><th>Category</th><th>Post-Dose</th><th>Context & Notes</th></tr>
+            </thead>
+            <tbody>
+              ${bps
+                .map((b) => {
+                  const cat = C.classifyBP(b.systolic, b.diastolic).short;
+                  return `
+                    <tr>
+                      <td>${esc(C.formatDateTime(b.timestamp))}</td>
+                      <td><strong>${b.systolic}/${b.diastolic}</strong></td>
+                      <td>${b.pulse != null ? `${b.pulse} bpm` : "—"}</td>
+                      <td>${esc(cat)}</td>
+                      <td>${b.hoursSinceLastDose != null ? `+${b.hoursSinceLastDose.toFixed(1)}h` : "—"}</td>
+                      <td>${esc([`${b.context} (${b.arm})`, b.notes].filter(Boolean).join(" • "))}</td>
+                    </tr>
+                  `;
+                })
+                .join("")}
+            </tbody>
+          </table>
+        `
+        }
+      </div>
+
+      <div class="pr-section">
+        <h2>4. Chronological Dose, Symptom & Side-Effect Log</h2>
+        ${
+          chrono.length === 0
+            ? `<p style="color:#475569;font-size:9pt;">No medication doses or check-ins recorded during this period.</p>`
+            : `
+          <table class="pr-table">
+            <thead>
+              <tr><th>Date / Time</th><th>Type</th><th>Dose / Ratings</th><th>Timing</th><th>Side Effects & Notes</th></tr>
+            </thead>
+            <tbody>
+              ${chrono
+                .map(
+                  (row) => `
+                <tr>
+                  <td>${esc(C.formatDateTime(row.ts))}</td>
+                  <td>${esc(row.type)}</td>
+                  <td><strong>${esc(row.primary)}</strong></td>
+                  <td>${esc(row.timing)}</td>
+                  <td>${esc(row.details)}</td>
+                </tr>
+              `
+                )
+                .join("")}
+            </tbody>
+          </table>
+        `
+        }
+      </div>
+
+      <div class="pr-footer">
+        DexTrack — Self-tracked patient medication & blood pressure log for clinical review
+      </div>
+    `;
+
+    window.print();
+  }
+
+  // ---- Init ----
+
+  function init() {
+    // Register offline Service Worker
+    if ("serviceWorker" in navigator) {
+      navigator.serviceWorker.register("./sw.js").catch(() => {});
+    }
+
+    // Capture Android Chrome PWA install prompt
+    window.addEventListener("beforeinstallprompt", (e) => {
+      e.preventDefault();
+      deferredInstallPrompt = e;
+      render();
+    });
+
+    // Bottom navigation
+    document.querySelectorAll(".nav-item").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        activeTab = btn.dataset.tab;
+        render();
+        window.scrollTo({ top: 0, behavior: "instant" });
+      });
+    });
+
+    // Theme quick toggle button in top bar
+    document.getElementById("btn-theme-toggle")?.addEventListener("click", () => {
+      const order = ["auto", "light", "dark"];
+      const next = order[(order.indexOf(store.settings.theme || "auto") + 1) % order.length];
+      store.settings.theme = next;
+      saveStore();
+      applyTheme();
+      showToast(`Theme: ${next}`);
+      if (activeTab === "report") render();
+    });
+
+    // Close modal when tapping backdrop
+    document.getElementById("modal-backdrop")?.addEventListener("click", (e) => {
+      if (e.target.id === "modal-backdrop") closeSheet();
+    });
+
+    // Handle PWA shortcut actions (?action=dose|checkin|bp)
+    const params = new URLSearchParams(window.location.search);
+    const action = params.get("action");
+
+    render();
+
+    if (action === "dose") openDoseSheet(null);
+    else if (action === "checkin") openCheckInSheet(null);
+    else if (action === "bp") {
+      activeTab = "bp";
+      render();
+      openBpSheet(null);
+    }
+
+    // Keep live spacing countdown updated every 30s
+    setInterval(() => {
+      if (activeTab === "today") render();
+    }, 30000);
+  }
+
+  document.addEventListener("DOMContentLoaded", init);
+})();
