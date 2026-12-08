@@ -20,7 +20,9 @@
     patientName: "",
     prescriberNote: "Dexamphetamine 2.5–7.5 mg (spaced 3–5 hrs, flexible timing)",
     theme: "auto", // auto | light | dark
-    language: "en" // en | nl
+    language: "en", // en | nl
+    privacyWelcomeSeen: false,
+    lastBackupAt: null
   };
 
   function normalizeSettings(rawSettings) {
@@ -33,6 +35,8 @@
       7
     );
     merged.language = merged.language === "nl" ? "nl" : "en";
+    merged.privacyWelcomeSeen = Boolean(merged.privacyWelcomeSeen);
+    merged.lastBackupAt = typeof merged.lastBackupAt === "number" ? merged.lastBackupAt : null;
     return merged;
   }
 
@@ -101,6 +105,11 @@
     const langBtn = document.getElementById("btn-lang-toggle");
     if (langBtn) {
       langBtn.textContent = I.getLang().toUpperCase();
+    }
+
+    const privacyLabel = document.getElementById("privacy-btn-label");
+    if (privacyLabel) {
+      privacyLabel.textContent = t("privacyPill");
     }
 
     const navLabels = {
@@ -699,11 +708,14 @@
       <section class="card" style="display:flex;flex-direction:column;gap:10px;">
         <h2 class="section-heading" style="margin:0;">${esc(t("backupCardTitle"))}</h2>
         <p class="field-hint" style="margin:0;">${esc(t("backupCardSub"))}</p>
+        <div class="kv-list">
+          <div class="kv-row"><span>${esc(t("privacyLastBackupLabel"))}</span><span>${esc(s.lastBackupAt ? C.formatDateTime(s.lastBackupAt) : t("privacyNeverBackedUp"))}</span></div>
+        </div>
         <div class="grid-2">
           <button type="button" class="btn btn-outline btn-sm" id="btn-backup-json">${esc(t("btnBackupJson"))}</button>
           <button type="button" class="btn btn-outline btn-sm" id="btn-restore-json">${esc(t("btnRestoreJson"))}</button>
         </div>
-        <input type="file" id="input-restore-file" accept="application/json,.json" hidden>
+        <button type="button" class="btn btn-outline btn-sm" id="btn-open-privacy-sheet">${esc(t("privacySheetTitle"))}</button>
       </section>
     `;
   }
@@ -989,42 +1001,9 @@
       });
     });
 
-    byId("btn-backup-json")?.addEventListener("click", () => {
-      const stamp = new Date().toISOString().slice(0, 10);
-      downloadFile(JSON.stringify(store, null, 2), `DexTrack_Backup_${stamp}.json`, "application/json");
-      showToast(t("backupDownloaded"));
-    });
-
-    byId("btn-restore-json")?.addEventListener("click", () => {
-      byId("input-restore-file")?.click();
-    });
-
-    byId("input-restore-file")?.addEventListener("change", (e) => {
-      const file = e.target.files?.[0];
-      if (!file) return;
-      const reader = new FileReader();
-      reader.onload = () => {
-        try {
-          const parsed = JSON.parse(String(reader.result));
-          if (!Array.isArray(parsed.doses) || !Array.isArray(parsed.bloodPressures)) {
-            throw new Error("Invalid backup format");
-          }
-          store = {
-            doses: parsed.doses,
-            checkIns: Array.isArray(parsed.checkIns) ? parsed.checkIns : [],
-            bloodPressures: parsed.bloodPressures,
-            settings: normalizeSettings(parsed.settings)
-          };
-          saveStore();
-          applyThemeAndLang();
-          showToast(t("backupRestored"));
-          render();
-        } catch (err) {
-          showToast(t("backupFailed", { msg: err.message }));
-        }
-      };
-      reader.readAsText(file);
-    });
+    byId("btn-backup-json")?.addEventListener("click", exportJsonBackup);
+    byId("btn-restore-json")?.addEventListener("click", triggerJsonRestore);
+    byId("btn-open-privacy-sheet")?.addEventListener("click", openPrivacySheet);
   }
 
   // ---- Bottom Sheet Helpers ----
@@ -1987,6 +1966,170 @@
     );
   }
 
+  function exportJsonBackup() {
+    store.settings.lastBackupAt = Date.now();
+    saveStore();
+    const stamp = new Date().toISOString().slice(0, 10);
+    downloadFile(JSON.stringify(store, null, 2), `DexTrack_Backup_${stamp}.json`, "application/json");
+    showToast(t("backupDownloaded"));
+    render();
+  }
+
+  function triggerJsonRestore() {
+    const inp = document.getElementById("input-restore-file");
+    if (inp) {
+      inp.value = "";
+      inp.click();
+    }
+  }
+
+  function openPrivacySheet() {
+    const s = store.settings;
+    const lastBackupStr = s.lastBackupAt ? C.formatDateTime(s.lastBackupAt) : t("privacyNeverBackedUp");
+    const summaryStr = t("privacyStoredSummary", {
+      doses: store.doses.length,
+      checkIns: store.checkIns.length,
+      bp: store.bloodPressures.length
+    });
+
+    openSheet(
+      `
+      <h2 class="sheet-title">${esc(t("privacySheetTitle"))}</h2>
+
+      <div class="privacy-hero">
+        <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0;">
+          <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
+          <path d="M9 12l2 2 4-4"></path>
+        </svg>
+        <div>
+          <div style="font-weight:800;font-size:0.95rem;">${esc(t("privacyHeroTitle"))}</div>
+          <div style="font-size:0.81rem;opacity:0.9;">${esc(t("privacyHeroSub"))}</div>
+        </div>
+      </div>
+
+      <div class="privacy-points">
+        <div class="privacy-point">
+          <div class="privacy-point-title">${esc(t("privacyPoint1Title"))}</div>
+          <div class="privacy-point-body">${esc(t("privacyPoint1Body"))}</div>
+        </div>
+        <div class="privacy-point">
+          <div class="privacy-point-title">${esc(t("privacyPoint2Title"))}</div>
+          <div class="privacy-point-body">${esc(t("privacyPoint2Body"))}</div>
+        </div>
+        <div class="privacy-point">
+          <div class="privacy-point-title">${esc(t("privacyPoint3Title"))}</div>
+          <div class="privacy-point-body">${esc(t("privacyPoint3Body"))}</div>
+        </div>
+      </div>
+
+      <div class="kv-list">
+        <div class="kv-row"><span>${esc(t("privacyStoredLabel"))}</span><span>${esc(summaryStr)}</span></div>
+        <div class="kv-row"><span>${esc(t("privacyLastBackupLabel"))}</span><span>${esc(lastBackupStr)}</span></div>
+      </div>
+
+      <p class="field-hint" style="margin:0;">${esc(t("privacyBackupWarn"))}</p>
+
+      <div class="grid-2">
+        <button type="button" class="btn btn-primary btn-sm" id="sheet-privacy-backup">${esc(t("btnBackupJson"))}</button>
+        <button type="button" class="btn btn-outline btn-sm" id="sheet-privacy-restore">${esc(t("btnRestoreJson"))}</button>
+      </div>
+
+      <button type="button" class="btn btn-danger-outline btn-sm" id="sheet-privacy-erase">${esc(t("btnDeleteAllData"))}</button>
+      <button type="button" class="btn btn-outline" id="sheet-privacy-close">${esc(t("doneBtn"))}</button>
+      `,
+      (sheet) => {
+        sheet.querySelector("#sheet-privacy-backup")?.addEventListener("click", () => {
+          exportJsonBackup();
+          openPrivacySheet();
+        });
+        sheet.querySelector("#sheet-privacy-restore")?.addEventListener("click", () => {
+          closeSheet();
+          triggerJsonRestore();
+        });
+        sheet.querySelector("#sheet-privacy-erase")?.addEventListener("click", () => {
+          if (!window.confirm(t("deleteAllConfirm1"))) return;
+          if (!window.confirm(t("deleteAllConfirm2"))) return;
+          const keepLang = store.settings.language;
+          const keepTheme = store.settings.theme;
+          store = {
+            doses: [],
+            checkIns: [],
+            bloodPressures: [],
+            settings: normalizeSettings({ language: keepLang, theme: keepTheme, privacyWelcomeSeen: true })
+          };
+          lastLoggedDoseForNudge = null;
+          saveStore();
+          closeSheet();
+          showToast(t("allDataDeletedToast"));
+          render();
+        });
+        sheet.querySelector("#sheet-privacy-close")?.addEventListener("click", closeSheet);
+      }
+    );
+  }
+
+  function openWelcomePrivacySheet() {
+    openSheet(
+      `
+      <div class="entry-top">
+        <div>
+          <h2 class="sheet-title">${esc(t("welcomeTitle"))}</h2>
+          <p class="field-hint" style="margin:3px 0 0;">${esc(t("welcomeSub"))}</p>
+        </div>
+      </div>
+
+      <div class="chip-row" aria-label="Language">
+        <button type="button" class="chip ${store.settings.language === "en" ? "selected" : ""}" data-welcome-lang="en">English</button>
+        <button type="button" class="chip ${store.settings.language === "nl" ? "selected" : ""}" data-welcome-lang="nl">Nederlands</button>
+      </div>
+
+      <div class="privacy-hero">
+        <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0;">
+          <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
+          <path d="M9 12l2 2 4-4"></path>
+        </svg>
+        <div>
+          <div style="font-weight:800;font-size:0.93rem;">${esc(t("privacyHeroTitle"))}</div>
+          <div style="font-size:0.8rem;opacity:0.9;">${esc(t("privacyHeroSub"))}</div>
+        </div>
+      </div>
+
+      <div class="privacy-points">
+        <div class="privacy-point">
+          <div class="privacy-point-title">${esc(t("welcomePoint1Title"))}</div>
+          <div class="privacy-point-body">${esc(t("welcomePoint1Body"))}</div>
+        </div>
+        <div class="privacy-point">
+          <div class="privacy-point-title">${esc(t("welcomePoint2Title"))}</div>
+          <div class="privacy-point-body">${esc(t("welcomePoint2Body"))}</div>
+        </div>
+        <div class="privacy-point">
+          <div class="privacy-point-title">${esc(t("welcomePoint3Title"))}</div>
+          <div class="privacy-point-body">${esc(t("welcomePoint3Body"))}</div>
+        </div>
+      </div>
+
+      <button type="button" class="btn btn-primary" id="sheet-welcome-start">${esc(t("welcomeStartBtn"))}</button>
+      `,
+      (sheet) => {
+        sheet.querySelectorAll("[data-welcome-lang]").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            store.settings.language = btn.dataset.welcomeLang === "nl" ? "nl" : "en";
+            saveStore();
+            applyThemeAndLang();
+            render();
+            openWelcomePrivacySheet();
+          });
+        });
+        sheet.querySelector("#sheet-welcome-start")?.addEventListener("click", () => {
+          store.settings.privacyWelcomeSeen = true;
+          saveStore();
+          closeSheet();
+        });
+      }
+    );
+  }
+
   // ---- Init ----
 
   function init() {
@@ -2007,6 +2150,9 @@
         window.scrollTo({ top: 0, behavior: "instant" });
       });
     });
+
+    // Topbar Privacy Shield pill
+    document.getElementById("btn-privacy-shield")?.addEventListener("click", openPrivacySheet);
 
     // Topbar 1-tap EN / NL switcher
     document.getElementById("btn-lang-toggle")?.addEventListener("click", () => {
@@ -2029,8 +2175,42 @@
       if (activeTab === "report") render();
     });
 
+    // Global JSON backup restore handler (works from Privacy Sheet on any tab AND Report tab)
+    document.getElementById("input-restore-file")?.addEventListener("change", (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        try {
+          const parsed = JSON.parse(String(reader.result));
+          if (!Array.isArray(parsed.doses) || !Array.isArray(parsed.bloodPressures)) {
+            throw new Error("Invalid backup format");
+          }
+          store = {
+            doses: parsed.doses,
+            checkIns: Array.isArray(parsed.checkIns) ? parsed.checkIns : [],
+            bloodPressures: parsed.bloodPressures,
+            settings: normalizeSettings(parsed.settings)
+          };
+          saveStore();
+          applyThemeAndLang();
+          showToast(t("backupRestored"));
+          render();
+        } catch (err) {
+          showToast(t("backupFailed", { msg: err.message }));
+        }
+      };
+      reader.readAsText(file);
+    });
+
     document.getElementById("modal-backdrop")?.addEventListener("click", (e) => {
-      if (e.target.id === "modal-backdrop") closeSheet();
+      if (e.target.id === "modal-backdrop") {
+        // Keep first-launch welcome modal until user taps Got it
+        if (!store.settings.privacyWelcomeSeen && document.getElementById("sheet-welcome-start")) {
+          return;
+        }
+        closeSheet();
+      }
     });
 
     const params = new URLSearchParams(window.location.search);
@@ -2049,6 +2229,8 @@
       render();
       openBpSheet(null);
       window.history.replaceState(null, "", window.location.pathname);
+    } else if (!store.settings.privacyWelcomeSeen) {
+      openWelcomePrivacySheet();
     }
 
     setInterval(() => {

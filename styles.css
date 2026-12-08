@@ -198,6 +198,70 @@ button, input, textarea, select {
   background: var(--surface-subtle);
 }
 
+.privacy-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 38px;
+  padding: 0 11px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--safe) 35%, var(--border));
+  background: var(--safe-soft);
+  color: var(--safe-soft-text);
+  font-size: 0.78rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: opacity 0.15s ease, transform 0.08s ease;
+}
+
+.privacy-btn:active {
+  transform: scale(0.97);
+}
+
+.btn-danger-outline {
+  background: transparent;
+  border: 1px solid color-mix(in srgb, var(--rose) 45%, var(--border));
+  color: var(--rose);
+}
+
+.btn-danger-outline:hover {
+  background: var(--rose-soft);
+}
+
+.privacy-hero {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px;
+  border-radius: 14px;
+  background: var(--safe-soft);
+  color: var(--safe-soft-text);
+}
+
+.privacy-points {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.privacy-point {
+  background: var(--surface-subtle);
+  border-radius: 12px;
+  padding: 11px 13px;
+}
+
+.privacy-point-title {
+  font-weight: 700;
+  font-size: 0.88rem;
+  margin-bottom: 2px;
+}
+
+.privacy-point-body {
+  font-size: 0.81rem;
+  color: var(--text-muted);
+}
+
 .main-content {
   padding: 16px;
   display: flex;
