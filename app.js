@@ -9,20 +9,21 @@
   const STORAGE_KEY = "dextrack_pwa_state_v1";
 
   const DEFAULT_SETTINGS = {
-    minSpacingHours: 3.0,
-    maxTargetSpacingHours: 5.0,
+    minSpacingHours: 4.0,
+    maxTargetSpacingHours: 6.0,
     doseReadyAlertEnabled: true,
-    doseReadyAlertHours: 3.5,
+    doseReadyAlertHours: 4.0,
     checkInNudgeEnabled: true,
     checkInNudgeMinutes: 90,
     weeklyBpReminderEnabled: true,
     weeklyBpReminderDays: [7],
     patientName: "",
-    prescriberNote: "Dexamphetamine 2.5–7.5 mg (spaced 3–5 hrs, flexible timing)",
+    prescriberNote: "Dexamphetamine 2.5–7.5 mg (spaced 4–6 hrs, flexible timing)",
     theme: "auto", // auto | light | dark
     language: "en", // en | nl
     privacyWelcomeSeen: false,
-    lastBackupAt: null
+    lastBackupAt: null,
+    spacingWindowMigratedV2: true
   };
 
   function normalizeSettings(rawSettings) {
@@ -37,6 +38,17 @@
     merged.language = merged.language === "nl" ? "nl" : "en";
     merged.privacyWelcomeSeen = Boolean(merged.privacyWelcomeSeen);
     merged.lastBackupAt = typeof merged.lastBackupAt === "number" ? merged.lastBackupAt : null;
+
+    // One-time migration for existing users upgrading from 3–5h window to 4–6h window
+    if (rawSettings && !rawSettings.spacingWindowMigratedV2) {
+      if (merged.minSpacingHours < 4.0) merged.minSpacingHours = 4.0;
+      if (merged.maxTargetSpacingHours < 6.0) merged.maxTargetSpacingHours = 6.0;
+      if (merged.doseReadyAlertHours < 4.0) merged.doseReadyAlertHours = 4.0;
+      if (merged.prescriberNote === "Dexamphetamine 2.5–7.5 mg (spaced 3–5 hrs, flexible timing)") {
+        merged.prescriberNote = DEFAULT_SETTINGS.prescriberNote;
+      }
+    }
+    merged.spacingWindowMigratedV2 = true;
     return merged;
   }
 
@@ -586,7 +598,7 @@
           <label class="field-label">${esc(t("minSpacingLabel"))}</label>
           <span class="field-hint">${esc(t("minSpacingHint"))}</span>
           <div class="chip-row">
-            ${[3.0, 3.5, 4.0]
+            ${[4.0, 4.5, 5.0]
               .map(
                 (h) => `<button type="button" class="chip ${s.minSpacingHours === h ? "selected" : ""}" data-min-spacing="${h}">${C.formatHoursCompact(h)} ${esc(t("hrsUnit"))}</button>`
               )
@@ -607,7 +619,7 @@
         ${
           s.doseReadyAlertEnabled
             ? `<div class="chip-row">
-                ${[3.0, 3.5, 4.0, 4.5]
+                ${[4.0, 4.5, 5.0, 5.5, 6.0]
                   .filter((h) => h >= s.minSpacingHours)
                   .map(
                     (h) => `<button type="button" class="chip ${s.doseReadyAlertHours === h ? "selected" : ""}" data-alert-hrs="${h}">${esc(t("afterHrs", { h: C.formatHoursCompact(h) }))}</button>`

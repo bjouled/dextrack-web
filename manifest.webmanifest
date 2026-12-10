@@ -1,7 +1,7 @@
 {
   "name": "DexTrack — Dexamphetamine & Health Tracker",
   "short_name": "DexTrack",
-  "description": "Private, offline-first tracker for dexamphetamine doses (2.5–7.5 mg), 3–5 hr flexible spacing, ADHD symptoms, side effects, weekly blood pressure, and doctor reports.",
+  "description": "Private, offline-first tracker for dexamphetamine doses (2.5–7.5 mg), 4–6 hr flexible spacing, ADHD symptoms, side effects, weekly blood pressure, and doctor reports.",
   "start_url": "./index.html",
   "scope": "./",
   "display": "standalone",

@@ -141,7 +141,7 @@
       a.getDate() === b.getDate();
   }
 
-  function computeDoseSpacing(lastDose, nowMs, minSpacingHours = 3.0, maxSpacingHours = 5.0) {
+  function computeDoseSpacing(lastDose, nowMs, minSpacingHours = 4.0, maxSpacingHours = 6.0) {
     const i18n = getI18n();
     if (!lastDose) {
       return {
@@ -152,7 +152,7 @@
         nextSafeMs: null,
         progress: 1,
         headline: i18n ? t("readyFirstHeadline") : "Ready for first dose",
-        subtitle: i18n ? t("readyFirstSub") : "Log 2.5–7.5 mg anytime. Spacing timer (3–5 hrs) starts automatically."
+        subtitle: i18n ? t("readyFirstSub") : "Log 2.5–7.5 mg anytime. Spacing timer (4–6 hrs) starts automatically."
       };
     }
 

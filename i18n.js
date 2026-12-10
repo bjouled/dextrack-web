@@ -27,7 +27,7 @@
       bedtimeBadge: "Bedtime",
       flexibleBadge: "24/7 Flexible",
       readyFirstHeadline: "Ready for first dose",
-      readyFirstSub: "Log 2.5–7.5 mg anytime. Spacing timer (3–5 hrs) starts automatically.",
+      readyFirstSub: "Log 2.5–7.5 mg anytime. Spacing timer (4–6 hrs) starts automatically.",
       waitHeadline: "Wait {dur}",
       waitSub: "Safe window ({min}–{max}h) opens at {time}",
       optimalHeadline: "Dose window open",
@@ -68,7 +68,7 @@
       daysAgoWord: "{n} days ago",
       todayActivity: "Today's Activity",
       emptyTodayTitle: "No entries logged today",
-      emptyTodaySub: "Tap <strong>+ Log Dose</strong> when you take dexamphetamine (2.5–7.5 mg). Your 3–5 hr spacing timer starts automatically and works anytime, including bedtime.",
+      emptyTodaySub: "Tap <strong>+ Log Dose</strong> when you take dexamphetamine (2.5–7.5 mg). Your 4–6 hr spacing timer starts automatically and works anytime, including bedtime.",
 
       // Logbook
       insightsTitle: "Dose-Response Insights",
@@ -325,7 +325,7 @@
       pdfCardSpacing: "Dose Spacing",
       pdfAvgHrs: "Avg {h} hrs",
       pdfShortestGap: "Shortest gap: {h} hrs",
-      pdfTargetSpacing: "Target spacing: 3–5 hrs",
+      pdfTargetSpacing: "Target spacing: 4–6 hrs",
       pdfBedtimeCount: "{n} bedtime",
       pdfCardBp: "Blood Pressure & Pulse",
       pdfNoReadings: "No readings",
@@ -391,7 +391,7 @@
       bedtimeBadge: "Slaapdosis",
       flexibleBadge: "24/7 Flexibel",
       readyFirstHeadline: "Klaar voor eerste dosis",
-      readyFirstSub: "Log 2,5–7,5 mg op elk moment. De timer (3–5 uur) start automatisch.",
+      readyFirstSub: "Log 2,5–7,5 mg op elk moment. De timer (4–6 uur) start automatisch.",
       waitHeadline: "Wacht {dur}",
       waitSub: "Veilig venster ({min}–{max}u) opent om {time}",
       optimalHeadline: "Dosisvenster open",
@@ -432,7 +432,7 @@
       daysAgoWord: "{n} dagen geleden",
       todayActivity: "Activiteit vandaag",
       emptyTodayTitle: "Vandaag nog niets gelogd",
-      emptyTodaySub: "Tik op <strong>+ Dosis loggen</strong> wanneer je dexamfetamine (2,5–7,5 mg) neemt. Je 3–5 uurs timer start automatisch en werkt 24/7, ook voor het slapen.",
+      emptyTodaySub: "Tik op <strong>+ Dosis loggen</strong> wanneer je dexamfetamine (2,5–7,5 mg) neemt. Je 4–6 uurs timer start automatisch en werkt 24/7, ook voor het slapen.",
 
       // Logbook
       insightsTitle: "Dosis-effect inzichten",
@@ -689,7 +689,7 @@
       pdfCardSpacing: "Tussenpoos doses",
       pdfAvgHrs: "Gem. {h} uur",
       pdfShortestGap: "Kortste tussenpoos: {h} uur",
-      pdfTargetSpacing: "Doeltussenpoos: 3–5 uur",
+      pdfTargetSpacing: "Doeltussenpoos: 4–6 uur",
       pdfBedtimeCount: "{n} slaapdosis",
       pdfCardBp: "Bloeddruk & hartslag",
       pdfNoReadings: "Geen metingen",
