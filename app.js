@@ -550,6 +550,60 @@
     `;
   }
 
+  function renderDoseDurationBlock(doses, checkIns, isPrint) {
+    const curves = C.computeDoseDurationCurves(doses, checkIns);
+    const svg = C.renderDoseDurationChartSvg(doses, checkIns, {
+      width: isPrint ? 560 : 540,
+      height: isPrint ? 175 : 205
+    });
+
+    if (!curves.length || !svg) {
+      return isPrint
+        ? ""
+        : `<p class="field-hint" style="margin:6px 0 0;">${esc(t("wearOffChartEmpty"))}</p>`;
+    }
+
+    const legendItems = curves
+      .map(
+        (s) =>
+          `<span class="legend-item"><span class="legend-dot" style="background:${s.color};"></span><strong>${esc(s.doseLabel)}</strong></span>`
+      )
+      .join("");
+
+    const summaryRows = curves
+      .map((s) => {
+        const peakTxt = s.peakScore != null ? t("wearOffPeakStat", { val: s.peakScore.toFixed(1) }) : "—";
+        const wearTxt =
+          s.estimatedWearOffHours != null
+            ? t("wearOffEstStat", { hrs: s.estimatedWearOffHours.toFixed(1) })
+            : t("wearOffNoDropStat");
+        const seTxt =
+          s.seriousSeCount === 0
+            ? t("wearOffSeriousSeZero")
+            : t("wearOffSeriousSeCount", { n: s.seriousSeCount });
+        const seStyle = s.seriousSeCount > 0 ? "color:#be123c;font-weight:700;" : "color:#15803d;font-weight:600;";
+        return `
+          <div class="kv-row" style="align-items:center;">
+            <span style="display:inline-flex;align-items:center;gap:6px;color:inherit;font-weight:700;">
+              <span class="legend-dot" style="background:${s.color};"></span>${esc(s.doseLabel)}
+            </span>
+            <span>${esc(peakTxt)} • ${esc(wearTxt)} • <span style="${seStyle}">${esc(seTxt)}</span></span>
+          </div>
+        `;
+      })
+      .join("");
+
+    return `
+      <div class="chart-legend" style="flex-wrap:wrap;gap:10px 14px;margin:2px 0 4px;">
+        ${legendItems}
+        <span class="legend-item"><span class="legend-dot" style="background:transparent;border:2px solid #be123c;width:10px;height:10px;"></span>${esc(t("wearOffLegendModSev"))}</span>
+        <span class="legend-item" style="font-weight:600;">↓ ${esc(t("wearOffLegendMark"))}</span>
+      </div>
+      <div class="chart-wrap">${svg}</div>
+      <div class="kv-list" style="margin-top:6px;">${summaryRows}</div>
+    `;
+  }
+
   function renderReportTab() {
     const s = store.settings;
     const { start, end } = getReportBounds();
@@ -589,6 +643,14 @@
           <button type="button" class="btn btn-primary" id="btn-export-pdf">${esc(t("btnPrintPdf"))}</button>
           <button type="button" class="btn btn-outline" id="btn-export-csv">${esc(t("btnExportCsv"))}</button>
         </div>
+      </section>
+
+      <section class="card" style="display:flex;flex-direction:column;gap:8px;">
+        <div>
+          <h2 class="section-heading" style="margin:0;">${esc(t("wearOffChartTitle"))}</h2>
+          <p class="field-hint" style="margin:4px 0 0;">${esc(t("wearOffChartSub"))}</p>
+        </div>
+        ${renderDoseDurationBlock(rDoses, rCheckIns, false)}
       </section>
 
       <section class="card" style="display:flex;flex-direction:column;gap:14px;">
@@ -1835,6 +1897,21 @@
         </div>
       `
           : ""
+      }
+
+      ${
+        (() => {
+          const block = renderDoseDurationBlock(doses, checkIns, true);
+          return block
+            ? `
+        <div class="pr-section">
+          <h2>${esc(t("pdfSec2B"))}</h2>
+          <p style="margin:0 0 6px;font-size:8pt;color:#475569;">${esc(t("wearOffChartSub"))}</p>
+          ${block}
+        </div>
+      `
+            : "";
+        })()
       }
 
       <div class="pr-section">

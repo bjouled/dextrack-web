@@ -1157,6 +1157,30 @@ button, input, textarea, select {
     print-color-adjust: exact;
   }
 
+  #print-report .chart-legend {
+    color: #334155 !important;
+    font-size: 8pt;
+  }
+
+  #print-report .legend-dot {
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  #print-report .kv-list {
+    background: #f8fafc !important;
+    border: 1px solid #cbd5e1;
+    border-radius: 6px;
+    padding: 6px 10px;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  #print-report .kv-row {
+    font-size: 8.2pt;
+    color: #0f172a !important;
+  }
+
   .pr-footer {
     margin-top: 16px;
     padding-top: 6px;

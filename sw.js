@@ -1,4 +1,4 @@
-const CACHE_NAME = "dextrack-pwa-v1.0.7";
+const CACHE_NAME = "dextrack-pwa-v1.0.8";
 const APP_ASSETS = [
   "./",
   "./index.html",

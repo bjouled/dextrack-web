@@ -697,6 +697,221 @@
     `;
   }
 
+  function doseColorForMg(mg, idx) {
+    if (Math.abs(mg - 2.5) < 0.05) return "#3b5b92";
+    if (Math.abs(mg - 5.0) < 0.05) return "#0f766e";
+    if (Math.abs(mg - 7.5) < 0.05) return "#d97706";
+    const fallbacks = ["#0284c7", "#15803d", "#ea580c", "#64748b"];
+    return fallbacks[idx % fallbacks.length];
+  }
+
+  function computeDoseDurationCurves(doses, checkIns) {
+    if (!doses.length || !checkIns.length) return [];
+    const byId = new Map(doses.map((d) => [d.id, d]));
+    const sortedDoses = [...doses].sort((a, b) => a.timestamp - b.timestamp);
+
+    const pointsByMg = new Map();
+
+    for (const ci of checkIns) {
+      let matched = ci.linkedDoseId ? byId.get(ci.linkedDoseId) : null;
+      if (!matched) {
+        for (let i = sortedDoses.length - 1; i >= 0; i--) {
+          const d = sortedDoses[i];
+          if (d.timestamp <= ci.timestamp && ci.timestamp - d.timestamp <= 8 * 3600000) {
+            matched = d;
+            break;
+          }
+        }
+      }
+      if (!matched) continue;
+
+      const hrs =
+        ci.hoursSinceLastDose != null
+          ? ci.hoursSinceLastDose
+          : (ci.timestamp - matched.timestamp) / 3600000;
+      if (!Number.isFinite(hrs) || hrs < 0 || hrs > 8.5) continue;
+
+      const ratedVals = [ci.focus, ci.executive, ci.calm, ci.mood, ci.energy, ci.impulse].filter(
+        (v) => v != null && Number.isFinite(v)
+      );
+      let score = ratedVals.length ? avg(ratedVals) : null;
+      if (score == null && ci.effectPhase) {
+        if (ci.effectPhase === "Working well (peak)") score = 4.2;
+        else if (ci.effectPhase === "Overstimulated / wired") score = 3.5;
+        else if (ci.effectPhase === "Wearing off / drop-off") score = 2.2;
+        else if (ci.effectPhase === "Too weak") score = 2.0;
+      }
+
+      const seList = ci.sideEffects || [];
+      const isWearOff =
+        ci.effectPhase === "Wearing off / drop-off" ||
+        seList.includes("Rebound / Crash") ||
+        seList.includes("Brain fog / Crash fatigue");
+      const isSeriousSe = (ci.severity || 0) >= 2;
+
+      if (score == null && !isWearOff) continue;
+
+      const mg = matched.doseMg;
+      if (!pointsByMg.has(mg)) pointsByMg.set(mg, []);
+      pointsByMg.get(mg).push({
+        hours: hrs,
+        score: score != null ? score : 2.2,
+        isWearOff,
+        isSeriousSe,
+        effectPhase: ci.effectPhase || ""
+      });
+    }
+
+    const sortedMgs = [...pointsByMg.keys()].sort((a, b) => a - b);
+    return sortedMgs.map((mg, idx) => {
+      const pts = pointsByMg.get(mg).sort((a, b) => a.hours - b.hours);
+
+      // Bucket into 0.5h bins for smooth average trend curve
+      const binMap = new Map();
+      for (const p of pts) {
+        const binHr = Math.round(p.hours * 2) / 2;
+        if (!binMap.has(binHr)) binMap.set(binHr, []);
+        binMap.get(binHr).push(p.score);
+      }
+      const curveBins = [...binMap.entries()]
+        .sort((a, b) => a[0] - b[0])
+        .map(([hour, scores]) => ({ hour, avgScore: avg(scores), count: scores.length }));
+
+      const peakScore = curveBins.length ? Math.max(...curveBins.map((b) => b.avgScore)) : null;
+      const peakBinIdx = curveBins.findIndex((b) => b.avgScore === peakScore);
+
+      // Estimate wear-off time: prefer explicit wear-off/crash tags; else score drop after peak
+      const explicitWearOffHrs = pts.filter((p) => p.isWearOff).map((p) => p.hours);
+      let estimatedWearOffHours = null;
+      let wearOffSource = null;
+
+      if (explicitWearOffHrs.length > 0) {
+        estimatedWearOffHours = avg(explicitWearOffHrs);
+        wearOffSource = "explicit";
+      } else if (curveBins.length >= 2 && peakBinIdx >= 0) {
+        for (let i = peakBinIdx + 1; i < curveBins.length; i++) {
+          if (curveBins[i].avgScore <= peakScore - 0.9 || curveBins[i].avgScore < 3.0) {
+            estimatedWearOffHours = curveBins[i].hour;
+            wearOffSource = "drop";
+            break;
+          }
+        }
+      }
+
+      return {
+        doseMg: mg,
+        doseLabel: formatMg(mg),
+        color: doseColorForMg(mg, idx),
+        points: pts,
+        curveBins,
+        peakScore,
+        estimatedWearOffHours,
+        wearOffSource,
+        seriousSeCount: pts.filter((p) => p.isSeriousSe).length,
+        totalCheckIns: pts.length
+      };
+    });
+  }
+
+  function renderDoseDurationChartSvg(doses, checkIns, options = {}) {
+    const series = computeDoseDurationCurves(doses, checkIns);
+    const totalPoints = series.reduce((sum, s) => sum + s.points.length, 0);
+    if (totalPoints < 1) return "";
+
+    const i18n = getI18n();
+    const hUnit = i18n?.getLang() === "nl" ? "u" : "h";
+    const width = options.width || 540;
+    const height = options.height || 205;
+    const padL = 36;
+    const padR = 16;
+    const padT = 26;
+    const padB = 30;
+    const plotW = width - padL - padR;
+    const plotH = height - padT - padB;
+
+    const maxPointHr = Math.max(...series.flatMap((s) => s.points.map((p) => p.hours)));
+    const maxHr = Math.min(8, Math.max(6, Math.ceil(maxPointHr)));
+
+    const toX = (hr) => padL + (Math.min(maxHr, Math.max(0, hr)) / maxHr) * plotW;
+    const toY = (val) => padT + plotH - ((Math.min(5, Math.max(1, val)) - 1) / 4) * plotH;
+
+    // Shaded 4–6 hr target window
+    const winX1 = toX(4);
+    const winX2 = toX(6);
+    const winLabel = i18n ? t("wearOffWindowLabel") : "4–6h window";
+
+    // Horizontal Y grid (1..5)
+    const yGrid = [1, 2, 3, 4, 5]
+      .map((v) => {
+        const y = toY(v).toFixed(1);
+        const dash = v === 3 ? 'stroke-dasharray="4 4"' : "";
+        return `
+          <line x1="${padL}" y1="${y}" x2="${width - padR}" y2="${y}" stroke="#94a3b8" ${dash} stroke-width="${v === 3 ? 1 : 0.6}" opacity="${v === 3 ? 0.55 : 0.35}"/>
+          <text x="${padL - 8}" y="${Number(y) + 3.5}" text-anchor="end" font-size="10" fill="#64748b">${v}</text>
+        `;
+      })
+      .join("");
+
+    // X-axis hour ticks (0h .. maxHr)
+    const xTicks = [];
+    for (let h = 0; h <= maxHr; h++) {
+      const x = toX(h).toFixed(1);
+      xTicks.push(`
+        <line x1="${x}" y1="${padT}" x2="${x}" y2="${height - padB}" stroke="#cbd5e1" stroke-width="0.5" opacity="0.45"/>
+        <text x="${x}" y="${height - padB + 14}" text-anchor="middle" font-size="10" fill="#64748b">${h}${hUnit}</text>
+      `);
+    }
+
+    // Series curves, wear-off drop lines, and dots (with rose halos on Moderate/Severe SE)
+    const seriesSvg = series
+      .map((s) => {
+        const linePts = s.curveBins.map((b) => `${toX(b.hour).toFixed(1)},${toY(b.avgScore).toFixed(1)}`).join(" ");
+        const polyline =
+          s.curveBins.length >= 2
+            ? `<polyline fill="none" stroke="${s.color}" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" points="${linePts}" />`
+            : "";
+
+        const wearOffMarker =
+          s.estimatedWearOffHours != null
+            ? (() => {
+                const wx = toX(s.estimatedWearOffHours).toFixed(1);
+                return `
+                  <line x1="${wx}" y1="${padT}" x2="${wx}" y2="${height - padB}" stroke="${s.color}" stroke-dasharray="4 3" stroke-width="1.5" opacity="0.8"/>
+                  <text x="${wx}" y="${padT - 6}" text-anchor="middle" font-size="9.5" font-weight="700" fill="${s.color}">↓${s.estimatedWearOffHours.toFixed(1)}${hUnit}</text>
+                `;
+              })()
+            : "";
+
+        const dots = s.points
+          .map((p) => {
+            const cx = toX(p.hours).toFixed(1);
+            const cy = toY(p.score).toFixed(1);
+            const halo = p.isSeriousSe
+              ? `<circle cx="${cx}" cy="${cy}" r="7.2" fill="none" stroke="#be123c" stroke-width="2" />`
+              : "";
+            const r = p.isWearOff ? 4.4 : 3.7;
+            return `${halo}<circle cx="${cx}" cy="${cy}" r="${r}" fill="${s.color}" stroke="#ffffff" stroke-width="1.4" />`;
+          })
+          .join("");
+
+        return `${wearOffMarker}${polyline}${dots}`;
+      })
+      .join("");
+
+    const xAxisLabel = i18n ? t("wearOffXLabel") : "Hours after dose";
+
+    return `
+      <svg viewBox="0 0 ${width} ${height}" width="100%" height="auto" role="img" aria-label="Dose duration and wear-off chart">
+        <rect x="${winX1.toFixed(1)}" y="${padT}" width="${(winX2 - winX1).toFixed(1)}" height="${plotH}" fill="#15803d" opacity="0.09" rx="3" />
+        <text x="${((winX1 + winX2) / 2).toFixed(1)}" y="${padT + 12}" text-anchor="middle" font-size="9.5" font-weight="600" fill="#15803d" opacity="0.85">${winLabel}</text>
+        ${yGrid}
+        ${xTicks.join("")}
+        ${seriesSvg}
+        <text x="${padL + plotW / 2}" y="${height - 3}" text-anchor="middle" font-size="9.5" fill="#64748b">${xAxisLabel}</text>
+      </svg>
+    `;
+  }
+
   const api = {
     QUICK_DOSES,
     SIDE_EFFECTS,
@@ -728,7 +943,9 @@
     normalizeBpDays,
     toggleBpDay,
     buildWeeklyBpIcs,
-    renderBpChartSvg
+    renderBpChartSvg,
+    computeDoseDurationCurves,
+    renderDoseDurationChartSvg
   };
 
   if (typeof module !== "undefined" && module.exports) {
