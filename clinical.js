@@ -790,7 +790,7 @@
         wearOffSource = "explicit";
       } else if (curveBins.length >= 2 && peakBinIdx >= 0) {
         for (let i = peakBinIdx + 1; i < curveBins.length; i++) {
-          if (curveBins[i].avgScore <= peakScore - 0.9 || curveBins[i].avgScore < 3.0) {
+          if (curveBins[i].avgScore < 3.0 || (curveBins[i].avgScore <= peakScore - 1.25 && curveBins[i].avgScore <= 3.5)) {
             estimatedWearOffHours = curveBins[i].hour;
             wearOffSource = "drop";
             break;
