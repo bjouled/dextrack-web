@@ -753,6 +753,198 @@ button, input, textarea, select {
   border-radius: 50%;
 }
 
+.legend-tri {
+  display: inline-block;
+  width: 0;
+  height: 0;
+  border-left: 5px solid transparent;
+  border-right: 5px solid transparent;
+  border-top: 8px solid #475569;
+}
+
+/* Detailed Per-Dose Effectiveness Scorecards */
+.baseline-strip {
+  font-size: 0.8rem;
+  color: var(--text-muted);
+  background: var(--surface-subtle);
+  border: 1px dashed var(--border);
+  border-radius: 10px;
+  padding: 8px 11px;
+}
+
+.dose-profile-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.dose-profile-card {
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  border-left-width: 4px;
+  border-radius: 14px;
+  padding: 12px 13px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.dose-profile-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.dose-profile-title {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-weight: 800;
+  font-size: 1rem;
+}
+
+.dose-profile-counts {
+  font-size: 0.77rem;
+  color: var(--text-muted);
+  font-weight: 500;
+}
+
+.dose-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 7px;
+}
+
+.dose-kpi {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 8px 9px;
+  min-width: 0;
+}
+
+.dose-kpi-label {
+  font-size: 0.69rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  line-height: 1.2;
+}
+
+.dose-kpi-value {
+  font-size: 0.96rem;
+  font-weight: 800;
+  margin-top: 2px;
+  letter-spacing: -0.015em;
+  line-height: 1.2;
+}
+
+.dose-kpi-sub {
+  font-size: 0.69rem;
+  color: var(--text-muted);
+  margin-top: 2px;
+  line-height: 1.2;
+}
+
+.dose-delta-pos {
+  color: var(--safe);
+  font-weight: 700;
+}
+
+.dose-delta-neg {
+  color: var(--rose);
+  font-weight: 700;
+}
+
+.phase-pill-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.phase-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--text-muted);
+}
+
+.phase-pill.tone-safe { background: var(--safe-soft); color: var(--safe-soft-text); border-color: transparent; }
+.phase-pill.tone-amber { background: var(--amber-soft); color: var(--amber-soft-text); border-color: transparent; }
+.phase-pill.tone-rose { background: var(--rose-soft); color: var(--rose-soft-text); border-color: transparent; }
+
+.symptom-bars {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px 12px;
+}
+
+.symptom-bar-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.74rem;
+}
+
+.symptom-bar-lbl {
+  width: 52px;
+  flex-shrink: 0;
+  color: var(--text-muted);
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.symptom-bar-track {
+  flex: 1;
+  height: 7px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.symptom-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+}
+
+.symptom-bar-val {
+  width: 24px;
+  text-align: right;
+  font-weight: 700;
+  font-size: 0.73rem;
+  flex-shrink: 0;
+}
+
+.dose-se-line {
+  font-size: 0.77rem;
+  color: var(--text-muted);
+  border-top: 1px solid var(--border);
+  padding-top: 7px;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 10px;
+}
+
+@media (max-width: 380px) {
+  .dose-kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .symptom-bars {
+    grid-template-columns: 1fr;
+  }
+}
+
 /* Preview table */
 .kv-list {
   display: flex;
@@ -1162,7 +1354,41 @@ button, input, textarea, select {
     font-size: 8pt;
   }
 
-  #print-report .legend-dot {
+  #print-report .legend-dot,
+  #print-report .legend-tri,
+  #print-report .pr-swatch,
+  #print-report .pr-badge {
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  .pr-swatch {
+    display: inline-block;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    margin-right: 5px;
+    vertical-align: middle;
+  }
+
+  .pr-badge {
+    display: inline-block;
+    padding: 2px 6px;
+    border-radius: 999px;
+    font-size: 7.4pt;
+    font-weight: 700;
+    white-space: nowrap;
+  }
+
+  .pr-badge-safe { background: #dcfce7 !important; color: #166534 !important; }
+  .pr-badge-amber { background: #fef3c7 !important; color: #92400e !important; }
+  .pr-badge-rose { background: #ffe4e6 !important; color: #9f1239 !important; }
+  .pr-badge-teal { background: #ccfbf1 !important; color: #115e59 !important; }
+
+  .pr-table tr.pr-baseline-row td {
+    background: #f1f5f9 !important;
+    color: #475569 !important;
+    font-style: italic;
     -webkit-print-color-adjust: exact;
     print-color-adjust: exact;
   }

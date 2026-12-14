@@ -550,11 +550,192 @@
     `;
   }
 
+  function renderDoseComparisonBlock(doses, checkIns) {
+    const { baseline, profiles } = C.computeDetailedDoseProfiles(doses, checkIns);
+    if (!profiles.length) {
+      return `<p class="field-hint" style="margin:4px 0 0;">${esc(t("doseComparisonEmpty"))}</p>`;
+    }
+
+    const hUnit = I.getLang() === "nl" ? "u" : "h";
+    const baselineHtml =
+      baseline.count > 0 && baseline.avgOverall != null
+        ? `<div class="baseline-strip">${esc(
+            t("baselineSummaryBanner", {
+              val: baseline.avgOverall.toFixed(1),
+              n: baseline.count,
+              unit: baseline.count === 1 ? t("checkInWordOne") : t("checkInWordMany")
+            })
+          )}</div>`
+        : "";
+
+    const cardsHtml = profiles
+      .map((p) => {
+        const verdictText = t(`verdict_${p.verdictKey}`);
+        const peakVal = p.peakAvg != null ? p.peakAvg : p.avgOverall;
+        const peakLabel = p.peakAvg != null ? t("metricPeakWindow") : t("metricOverallAvg");
+        const deltaHtml =
+          p.deltaVsBaseline != null
+            ? `<div class="dose-kpi-sub ${p.deltaVsBaseline >= 0 ? "dose-delta-pos" : "dose-delta-neg"}">${esc(
+                t("deltaVsBaseline", {
+                  val: `${p.deltaVsBaseline >= 0 ? "+" : ""}${p.deltaVsBaseline.toFixed(1)}`
+                })
+              )}</div>`
+            : `<div class="dose-kpi-sub">${p.peakAvg != null ? `${p.peakCount} ${esc(p.peakCount === 1 ? t("checkInWordOne") : t("checkInWordMany"))}` : ""}</div>`;
+
+        const lateValHtml = p.window4to6Avg != null ? `${p.window4to6Avg.toFixed(1)}/5` : "—";
+        const lateSubHtml =
+          p.window4to6Count > 0
+            ? `${p.window4to6Count} ${esc(p.window4to6Count === 1 ? t("checkInWordOne") : t("checkInWordMany"))}`
+            : "—";
+
+        const wearValHtml =
+          p.estimatedWearOffHours != null ? `~${p.estimatedWearOffHours.toFixed(1)}${hUnit}` : "—";
+        const wearSubHtml =
+          p.wearOffMinHours != null && p.wearOffMaxHours != null
+            ? `${p.wearOffMinHours.toFixed(1)}–${p.wearOffMaxHours.toFixed(1)}${hUnit}`
+            : p.estimatedWearOffHours != null
+            ? esc(t("wearOffLegendMark"))
+            : esc(t("wearOffNoDropStat"));
+
+        const phasePills = [
+          p.phaseCounts.workingWell > 0
+            ? `<span class="phase-pill tone-safe">${esc(t("phaseWorkingShort"))} ×${p.phaseCounts.workingWell}</span>`
+            : "",
+          p.phaseCounts.tooWeak > 0
+            ? `<span class="phase-pill tone-amber">${esc(t("phaseWeakShort"))} ×${p.phaseCounts.tooWeak}</span>`
+            : "",
+          p.phaseCounts.overstimulated > 0
+            ? `<span class="phase-pill tone-rose">${esc(t("phaseOverstimShort"))} ×${p.phaseCounts.overstimulated}</span>`
+            : "",
+          p.phaseCounts.wearingOff > 0
+            ? `<span class="phase-pill tone-amber">${esc(t("phaseWearOffShort"))} ×${p.phaseCounts.wearingOff}</span>`
+            : ""
+        ]
+          .filter(Boolean)
+          .join("");
+
+        const symptomRows = [
+          [t("shortFocus"), p.avgFocus],
+          [t("shortExec"), p.avgExecutive],
+          [t("shortCalm"), p.avgCalm],
+          [t("shortImpulse"), p.avgImpulse],
+          [t("shortMood"), p.avgMood],
+          [t("shortEnergy"), p.avgEnergy]
+        ].filter(([, v]) => v != null);
+
+        const barsHtml = symptomRows.length
+          ? `<div class="symptom-bars">${symptomRows
+              .map(([lbl, val]) => {
+                const pct = Math.min(100, Math.max(4, Math.round((val / 5) * 100)));
+                return `
+                  <div class="symptom-bar-row">
+                    <span class="symptom-bar-lbl">${esc(lbl)}</span>
+                    <div class="symptom-bar-track"><div class="symptom-bar-fill" style="width:${pct}%;background:${p.color};"></div></div>
+                    <span class="symptom-bar-val">${val.toFixed(1)}</span>
+                  </div>
+                `;
+              })
+              .join("")}</div>`
+          : "";
+
+        const seBadgeTxt =
+          p.modSevSeCount === 0
+            ? t("wearOffSeriousSeZero")
+            : t("wearOffSeriousSeCount", { n: p.modSevSeCount });
+        const seBadgeStyle = p.modSevSeCount > 0 ? "color:var(--rose);font-weight:700;" : "color:var(--safe);font-weight:600;";
+        const topSeTxt = p.topSideEffects.length
+          ? p.topSideEffects.map(([k, v]) => `${tOpt(k)} (${v})`).join(", ")
+          : t("pdfNoneReported");
+
+        return `
+          <article class="dose-profile-card" style="border-left-color:${p.color};">
+            <div class="dose-profile-header">
+              <div>
+                <div class="dose-profile-title">
+                  <span class="legend-dot" style="background:${p.color};width:10px;height:10px;"></span>
+                  <span>${esc(p.doseLabel)}</span>
+                </div>
+                <div class="dose-profile-counts">
+                  ${p.doseCount} ${esc(p.doseCount === 1 ? t("doseWordOne") : t("doseWordMany"))} • ${p.checkInCount} ${esc(p.checkInCount === 1 ? t("checkInWordOne") : t("checkInWordMany"))}
+                </div>
+              </div>
+              <span class="badge badge-${p.verdictTone}">${esc(verdictText)}</span>
+            </div>
+
+            <div class="dose-kpi-grid">
+              <div class="dose-kpi">
+                <div class="dose-kpi-label">${esc(peakLabel)}</div>
+                <div class="dose-kpi-value">${peakVal != null ? `${peakVal.toFixed(1)}/5` : "—"}</div>
+                ${deltaHtml}
+              </div>
+              <div class="dose-kpi">
+                <div class="dose-kpi-label">${esc(t("metricLateWindow"))}</div>
+                <div class="dose-kpi-value">${lateValHtml}</div>
+                <div class="dose-kpi-sub">${lateSubHtml}</div>
+              </div>
+              <div class="dose-kpi">
+                <div class="dose-kpi-label">${esc(t("metricWearOffSpeed"))}</div>
+                <div class="dose-kpi-value">${wearValHtml}</div>
+                <div class="dose-kpi-sub">${wearSubHtml}</div>
+              </div>
+            </div>
+
+            ${phasePills ? `<div class="phase-pill-row">${phasePills}</div>` : ""}
+            ${barsHtml}
+
+            <div class="dose-se-line">
+              <span style="${seBadgeStyle}">${esc(seBadgeTxt)}</span>
+              <span>${esc(t("sideEffectsPrefix"))}: ${esc(topSeTxt)}</span>
+            </div>
+          </article>
+        `;
+      })
+      .join("");
+
+    return `${baselineHtml}<div class="dose-profile-list">${cardsHtml}</div>`;
+  }
+
+  function renderSymptomComparisonBlock(doses, checkIns, isPrint) {
+    const { baseline, profiles } = C.computeDetailedDoseProfiles(doses, checkIns);
+    const activeProfiles = profiles.filter((p) => p.checkInCount > 0 && p.avgOverall != null);
+    const svg = C.renderSymptomComparisonSvg(doses, checkIns, {
+      width: isPrint ? 560 : 540,
+      height: isPrint ? 170 : 190
+    });
+
+    if (!svg) {
+      return isPrint
+        ? ""
+        : `<p class="field-hint" style="margin:4px 0 0;">${esc(t("symptomChartEmpty"))}</p>`;
+    }
+
+    const legendItems = [
+      baseline.count > 0 && baseline.avgOverall != null
+        ? `<span class="legend-item"><span class="legend-dot" style="background:#94a3b8;"></span>${esc(t("pdfBaseline"))}</span>`
+        : "",
+      ...activeProfiles.map(
+        (p) =>
+          `<span class="legend-item"><span class="legend-dot" style="background:${p.color};"></span><strong>${esc(p.doseLabel)}</strong></span>`
+      )
+    ]
+      .filter(Boolean)
+      .join("");
+
+    return `
+      <div class="chart-legend" style="flex-wrap:wrap;gap:10px 14px;margin:2px 0 4px;">
+        ${legendItems}
+      </div>
+      <div class="chart-wrap">${svg}</div>
+    `;
+  }
+
   function renderDoseDurationBlock(doses, checkIns, isPrint) {
     const curves = C.computeDoseDurationCurves(doses, checkIns);
+    const { profiles } = C.computeDetailedDoseProfiles(doses, checkIns);
+    const profileByMg = new Map(profiles.map((p) => [p.doseMg, p]));
     const svg = C.renderDoseDurationChartSvg(doses, checkIns, {
       width: isPrint ? 560 : 540,
-      height: isPrint ? 175 : 205
+      height: isPrint ? 175 : 200
     });
 
     if (!curves.length || !svg) {
@@ -572,10 +753,17 @@
 
     const summaryRows = curves
       .map((s) => {
+        const prof = profileByMg.get(s.doseMg);
         const peakTxt = s.peakScore != null ? t("wearOffPeakStat", { val: s.peakScore.toFixed(1) }) : "—";
         const wearTxt =
           s.estimatedWearOffHours != null
-            ? t("wearOffEstStat", { hrs: s.estimatedWearOffHours.toFixed(1) })
+            ? prof && prof.wearOffMinHours != null && prof.wearOffMaxHours != null
+              ? t("wearOffRangeStat", {
+                  hrs: s.estimatedWearOffHours.toFixed(1),
+                  min: prof.wearOffMinHours.toFixed(1),
+                  max: prof.wearOffMaxHours.toFixed(1)
+                })
+              : t("wearOffEstStat", { hrs: s.estimatedWearOffHours.toFixed(1) })
             : t("wearOffNoDropStat");
         const seTxt =
           s.seriousSeCount === 0
@@ -594,8 +782,9 @@
       .join("");
 
     return `
-      <div class="chart-legend" style="flex-wrap:wrap;gap:10px 14px;margin:2px 0 4px;">
+      <div class="chart-legend" style="flex-wrap:wrap;gap:8px 13px;margin:2px 0 4px;">
         ${legendItems}
+        <span class="legend-item"><span class="legend-tri"></span>${esc(t("wearOffLegendTri"))}</span>
         <span class="legend-item"><span class="legend-dot" style="background:transparent;border:2px solid #be123c;width:10px;height:10px;"></span>${esc(t("wearOffLegendModSev"))}</span>
         <span class="legend-item" style="font-weight:600;">↓ ${esc(t("wearOffLegendMark"))}</span>
       </div>
@@ -643,6 +832,22 @@
           <button type="button" class="btn btn-primary" id="btn-export-pdf">${esc(t("btnPrintPdf"))}</button>
           <button type="button" class="btn btn-outline" id="btn-export-csv">${esc(t("btnExportCsv"))}</button>
         </div>
+      </section>
+
+      <section class="card" style="display:flex;flex-direction:column;gap:10px;">
+        <div>
+          <h2 class="section-heading" style="margin:0;">${esc(t("doseComparisonTitle"))}</h2>
+          <p class="field-hint" style="margin:4px 0 0;">${esc(t("doseComparisonSub"))}</p>
+        </div>
+        ${renderDoseComparisonBlock(rDoses, rCheckIns)}
+      </section>
+
+      <section class="card" style="display:flex;flex-direction:column;gap:8px;">
+        <div>
+          <h2 class="section-heading" style="margin:0;">${esc(t("symptomChartTitle"))}</h2>
+          <p class="field-hint" style="margin:4px 0 0;">${esc(t("symptomChartSub"))}</p>
+        </div>
+        ${renderSymptomComparisonBlock(rDoses, rCheckIns, false)}
       </section>
 
       <section class="card" style="display:flex;flex-direction:column;gap:8px;">
@@ -1858,59 +2063,170 @@
       </div>
 
       ${
-        summary.doseInsights.length
-          ? `
-        <div class="pr-section">
-          <h2>${esc(t("pdfSec2"))}</h2>
-          <table class="pr-table">
-            <thead>
-              <tr>
-                <th>${esc(t("pdfThDose"))}</th>
-                <th>${esc(t("pdfThCount"))}</th>
-                <th>${esc(t("shortFocus"))}</th>
-                <th>${esc(t("shortExec"))}</th>
-                <th>${esc(t("shortCalm"))}</th>
-                <th>${esc(t("shortImpulse"))}</th>
-                <th>${esc(t("shortMood"))}</th>
-                <th>${esc(t("pdfThMostSe"))}</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${summary.doseInsights
-                .map(
-                  (b) => `
-                <tr>
-                  <td><strong>${esc(b.doseLabel)}</strong></td>
-                  <td>${b.doseCount}</td>
-                  <td>${b.avgFocus != null ? `${b.avgFocus.toFixed(1)}/5` : "—"}</td>
-                  <td>${b.avgExecutive != null ? `${b.avgExecutive.toFixed(1)}/5` : "—"}</td>
-                  <td>${b.avgCalm != null ? `${b.avgCalm.toFixed(1)}/5` : "—"}</td>
-                  <td>${b.avgImpulse != null ? `${b.avgImpulse.toFixed(1)}/5` : "—"}</td>
-                  <td>${b.avgMood != null ? `${b.avgMood.toFixed(1)}/5` : "—"}</td>
-                  <td>${b.topSideEffects.length ? esc(b.topSideEffects.map(([k, v]) => `${tOpt(k)} (${v})`).join(", ")) : esc(t("pdfNoneReported"))}</td>
+        (() => {
+          const { baseline, profiles } = C.computeDetailedDoseProfiles(doses, checkIns);
+          const hUnit = I.getLang() === "nl" ? "u" : "h";
+          if (!profiles.length) return "";
+
+          const baselineExecRow =
+            baseline.count > 0 && baseline.avgOverall != null
+              ? `
+                <tr class="pr-baseline-row">
+                  <td><span class="pr-swatch" style="background:#94a3b8;"></span><strong>${esc(t("pdfBaseline"))}</strong></td>
+                  <td>0 / ${baseline.count}</td>
+                  <td>${baseline.avgOverall.toFixed(1)}/5</td>
+                  <td>—</td>
+                  <td>—</td>
+                  <td>—</td>
+                  <td>—</td>
+                  <td>${esc(t("pdfBaseline"))}</td>
                 </tr>
               `
-                )
-                .join("")}
-            </tbody>
-          </table>
-        </div>
-      `
-          : ""
-      }
+              : "";
 
-      ${
-        (() => {
-          const block = renderDoseDurationBlock(doses, checkIns, true);
-          return block
+          const profileRows = profiles
+            .map((p) => {
+              const peakVal = p.peakAvg != null ? p.peakAvg : p.avgOverall;
+              const deltaTxt =
+                p.deltaVsBaseline != null
+                  ? ` (${p.deltaVsBaseline >= 0 ? "+" : ""}${p.deltaVsBaseline.toFixed(1)})`
+                  : "";
+              const peakCell = peakVal != null ? `<strong>${peakVal.toFixed(1)}/5</strong>${esc(deltaTxt)}` : "—";
+              const lateCell = p.window4to6Avg != null ? `${p.window4to6Avg.toFixed(1)}/5` : "—";
+              const wearCell =
+                p.estimatedWearOffHours != null
+                  ? p.wearOffMinHours != null && p.wearOffMaxHours != null
+                    ? `<strong>~${p.estimatedWearOffHours.toFixed(1)}${hUnit}</strong> (${p.wearOffMinHours.toFixed(1)}–${p.wearOffMaxHours.toFixed(1)}${hUnit})`
+                    : `<strong>~${p.estimatedWearOffHours.toFixed(1)}${hUnit}</strong>`
+                  : "—";
+
+              const phaseParts = [
+                p.phaseCounts.workingWell > 0 ? `${t("phaseWorkingShort")} ×${p.phaseCounts.workingWell}` : "",
+                p.phaseCounts.tooWeak > 0 ? `${t("phaseWeakShort")} ×${p.phaseCounts.tooWeak}` : "",
+                p.phaseCounts.overstimulated > 0 ? `${t("phaseOverstimShort")} ×${p.phaseCounts.overstimulated}` : "",
+                p.phaseCounts.wearingOff > 0 ? `${t("phaseWearOffShort")} ×${p.phaseCounts.wearingOff}` : ""
+              ].filter(Boolean);
+
+              const seSummary = [
+                p.modSevSeCount === 0
+                  ? t("wearOffSeriousSeZero")
+                  : t("wearOffSeriousSeCount", { n: p.modSevSeCount }),
+                p.topSideEffects.length
+                  ? p.topSideEffects.map(([k, v]) => `${tOpt(k)} (${v})`).join(", ")
+                  : t("pdfNoneReported")
+              ].join(" • ");
+
+              return `
+                <tr>
+                  <td><span class="pr-swatch" style="background:${p.color};"></span><strong>${esc(p.doseLabel)}</strong></td>
+                  <td>${p.doseCount} / ${p.checkInCount}</td>
+                  <td>${peakCell}</td>
+                  <td>${lateCell}</td>
+                  <td>${wearCell}</td>
+                  <td>${phaseParts.length ? esc(phaseParts.join(", ")) : "—"}</td>
+                  <td>${esc(seSummary)}</td>
+                  <td><span class="pr-badge pr-badge-${p.verdictTone}">${esc(t(`verdict_${p.verdictKey}`))}</span></td>
+                </tr>
+              `;
+            })
+            .join("");
+
+          const symChartBlock = renderSymptomComparisonBlock(doses, checkIns, true);
+          const activeSymProfiles = profiles.filter((p) => p.checkInCount > 0 && p.avgOverall != null);
+          const baselineSymRow =
+            baseline.count > 0 && baseline.avgOverall != null
+              ? `
+                <tr class="pr-baseline-row">
+                  <td><span class="pr-swatch" style="background:#94a3b8;"></span><strong>${esc(t("pdfBaseline"))}</strong></td>
+                  <td>${baseline.avgFocus != null ? `${baseline.avgFocus.toFixed(1)}/5` : "—"}</td>
+                  <td>${baseline.avgExecutive != null ? `${baseline.avgExecutive.toFixed(1)}/5` : "—"}</td>
+                  <td>${baseline.avgCalm != null ? `${baseline.avgCalm.toFixed(1)}/5` : "—"}</td>
+                  <td>${baseline.avgImpulse != null ? `${baseline.avgImpulse.toFixed(1)}/5` : "—"}</td>
+                  <td>${baseline.avgMood != null ? `${baseline.avgMood.toFixed(1)}/5` : "—"}</td>
+                  <td>${baseline.avgEnergy != null ? `${baseline.avgEnergy.toFixed(1)}/5` : "—"}</td>
+                </tr>
+              `
+              : "";
+
+          const symRows = activeSymProfiles
+            .map(
+              (p) => `
+                <tr>
+                  <td><span class="pr-swatch" style="background:${p.color};"></span><strong>${esc(p.doseLabel)}</strong></td>
+                  <td>${p.avgFocus != null ? `${p.avgFocus.toFixed(1)}/5` : "—"}</td>
+                  <td>${p.avgExecutive != null ? `${p.avgExecutive.toFixed(1)}/5` : "—"}</td>
+                  <td>${p.avgCalm != null ? `${p.avgCalm.toFixed(1)}/5` : "—"}</td>
+                  <td>${p.avgImpulse != null ? `${p.avgImpulse.toFixed(1)}/5` : "—"}</td>
+                  <td>${p.avgMood != null ? `${p.avgMood.toFixed(1)}/5` : "—"}</td>
+                  <td>${p.avgEnergy != null ? `${p.avgEnergy.toFixed(1)}/5` : "—"}</td>
+                </tr>
+              `
+            )
+            .join("");
+
+          const symSection = symChartBlock
             ? `
-        <div class="pr-section">
-          <h2>${esc(t("pdfSec2B"))}</h2>
-          <p style="margin:0 0 6px;font-size:8pt;color:#475569;">${esc(t("wearOffChartSub"))}</p>
-          ${block}
-        </div>
-      `
+              <div class="pr-section">
+                <h2>${esc(t("pdfSec2B"))}</h2>
+                <p style="margin:0 0 6px;font-size:8pt;color:#475569;">${esc(t("symptomChartSub"))}</p>
+                ${symChartBlock}
+                <table class="pr-table" style="margin-top:8px;">
+                  <thead>
+                    <tr>
+                      <th>${esc(t("pdfThDose"))}</th>
+                      <th>${esc(t("shortFocus"))}</th>
+                      <th>${esc(t("shortExec"))}</th>
+                      <th>${esc(t("shortCalm"))}</th>
+                      <th>${esc(t("shortImpulse"))}</th>
+                      <th>${esc(t("shortMood"))}</th>
+                      <th>${esc(t("shortEnergy"))}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    ${baselineSymRow}
+                    ${symRows}
+                  </tbody>
+                </table>
+              </div>
+            `
             : "";
+
+          const durationBlock = renderDoseDurationBlock(doses, checkIns, true);
+          const durationSection = durationBlock
+            ? `
+              <div class="pr-section">
+                <h2>${esc(t("pdfSec2C"))}</h2>
+                <p style="margin:0 0 6px;font-size:8pt;color:#475569;">${esc(t("wearOffChartSub"))}</p>
+                ${durationBlock}
+              </div>
+            `
+            : "";
+
+          return `
+            <div class="pr-section">
+              <h2>${esc(t("pdfSec2"))}</h2>
+              <table class="pr-table">
+                <thead>
+                  <tr>
+                    <th>${esc(t("pdfThDose"))}</th>
+                    <th>${esc(t("pdfThDosesCheckIns"))}</th>
+                    <th>${esc(t("pdfThPeak"))}</th>
+                    <th>${esc(t("pdfThWindow4to6"))}</th>
+                    <th>${esc(t("pdfThWearOff"))}</th>
+                    <th>${esc(t("pdfThPhases"))}</th>
+                    <th>${esc(t("pdfThTolerability"))}</th>
+                    <th>${esc(t("pdfThAssessment"))}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${baselineExecRow}
+                  ${profileRows}
+                </tbody>
+              </table>
+            </div>
+            ${symSection}
+            ${durationSection}
+          `;
         })()
       }
 
