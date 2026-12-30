@@ -1297,8 +1297,130 @@
     `;
   }
 
+  const PILL_STRENGTH_MG = 5.0;
+
+  function toDateInputValue(ms) {
+    const d = new Date(ms);
+    const pad = (n) => String(n).padStart(2, "0");
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  }
+
+  function parseYmdLocal(ymd, endOfDay) {
+    if (typeof ymd !== "string") return null;
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(ymd.trim());
+    if (!m) return null;
+    const y = parseInt(m[1], 10);
+    const mo = parseInt(m[2], 10) - 1;
+    const day = parseInt(m[3], 10);
+    const d = endOfDay
+      ? new Date(y, mo, day, 23, 59, 59, 999)
+      : new Date(y, mo, day, 0, 0, 0, 0);
+    if (d.getFullYear() !== y || d.getMonth() !== mo || d.getDate() !== day) return null;
+    return d.getTime();
+  }
+
+  function parseLocalDateRange(startDateStr, endDateStr, endToday = true, nowMs = Date.now()) {
+    const todayStr = toDateInputValue(nowMs);
+    const defaultStartDate = new Date(nowMs);
+    defaultStartDate.setDate(defaultStartDate.getDate() - 29);
+    const fallbackStartStr = toDateInputValue(defaultStartDate.getTime());
+
+    let sStr = parseYmdLocal(startDateStr, false) != null ? startDateStr.trim() : fallbackStartStr;
+    let eStr =
+      endToday || parseYmdLocal(endDateStr, true) == null ? todayStr : endDateStr.trim();
+
+    let startMs = parseYmdLocal(sStr, false);
+    let endMs = parseYmdLocal(eStr, true);
+
+    if (startMs > endMs) {
+      const tmpStr = sStr;
+      sStr = eStr;
+      eStr = tmpStr;
+      startMs = parseYmdLocal(sStr, false);
+      endMs = parseYmdLocal(eStr, true);
+    }
+
+    return {
+      startDateStr: sStr,
+      endDateStr: eStr,
+      startMs,
+      endMs,
+      isEndToday: Boolean(endToday) || eStr === todayStr
+    };
+  }
+
+  function formatPillCount(pills) {
+    const num = Number(pills);
+    if (!Number.isFinite(num)) return "0";
+    const rounded = Math.round(num * 100) / 100;
+    if (Object.is(rounded, -0) || Math.abs(rounded) < 1e-6) return "0";
+    if (Math.abs(rounded % 1) < 1e-6) return String(Math.round(rounded));
+    return String(parseFloat(rounded.toFixed(2)));
+  }
+
+  function computePillTally(doses, options = {}) {
+    const nowMs = options.nowMs != null ? options.nowMs : Date.now();
+    const strength = Number(options.pillStrengthMg) > 0 ? Number(options.pillStrengthMg) : PILL_STRENGTH_MG;
+    const range = parseLocalDateRange(
+      options.startDate,
+      options.endDate,
+      options.endToday !== false,
+      nowMs
+    );
+
+    const matching = (Array.isArray(doses) ? doses : []).filter(
+      (d) => d && Number.isFinite(d.timestamp) && d.timestamp >= range.startMs && d.timestamp <= range.endMs
+    );
+
+    const totalMg =
+      Math.round(matching.reduce((sum, d) => sum + (Number(d.doseMg) || 0), 0) * 100) / 100;
+    const totalPills = Math.round((totalMg / strength) * 100) / 100;
+
+    const byMg = new Map();
+    for (const d of matching) {
+      const mg = Math.round((Number(d.doseMg) || 0) * 100) / 100;
+      if (mg <= 0) continue;
+      if (!byMg.has(mg)) byMg.set(mg, 0);
+      byMg.set(mg, byMg.get(mg) + 1);
+    }
+
+    const breakdown = [...byMg.entries()]
+      .sort((a, b) => a[0] - b[0])
+      .map(([doseMg, count]) => {
+        const subMg = Math.round(doseMg * count * 100) / 100;
+        const pills = Math.round((subMg / strength) * 100) / 100;
+        return {
+          doseMg,
+          doseLabel: formatMg(doseMg),
+          count,
+          totalMg: subMg,
+          pills
+        };
+      });
+
+    const rawStart = options.startingPills;
+    const startingPills =
+      rawStart !== "" && rawStart != null && Number.isFinite(Number(rawStart)) && Number(rawStart) >= 0
+        ? Math.round(Number(rawStart) * 100) / 100
+        : null;
+    const remainingPills =
+      startingPills != null ? Math.round((startingPills - totalPills) * 100) / 100 : null;
+
+    return {
+      ...range,
+      pillStrengthMg: strength,
+      doseCount: matching.length,
+      totalMg,
+      totalPills,
+      breakdown,
+      startingPills,
+      remainingPills
+    };
+  }
+
   const api = {
     QUICK_DOSES,
+    PILL_STRENGTH_MG,
     SIDE_EFFECTS,
     EFFECT_PHASES,
     CHECKIN_CONTEXT_FACTORS,
@@ -1307,6 +1429,7 @@
     DAY_NAMES,
     severityLabel,
     formatMg,
+    formatPillCount,
     formatHoursCompact,
     formatDurationMinutes,
     formatTime,
@@ -1315,6 +1438,8 @@
     formatDateTime,
     formatIsoLocal,
     toDatetimeLocalValue,
+    toDateInputValue,
+    parseLocalDateRange,
     startOfWeekMonday,
     isSameLocalDay,
     computeDoseSpacing,
@@ -1323,6 +1448,7 @@
     computeWeeklyBpStatus,
     computeDoseInsights,
     computeReportSummary,
+    computePillTally,
     generateCsv,
     buildPostDoseIcs,
     normalizeBpDays,

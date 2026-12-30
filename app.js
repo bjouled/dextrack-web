@@ -23,7 +23,11 @@
     language: "en", // en | nl
     privacyWelcomeSeen: false,
     lastBackupAt: null,
-    spacingWindowMigratedV2: true
+    spacingWindowMigratedV2: true,
+    pillTallyStartDate: null,
+    pillTallyEndDate: null,
+    pillTallyEndToday: true,
+    pillTallyStartingCount: null
   };
 
   function normalizeSettings(rawSettings) {
@@ -38,6 +42,22 @@
     merged.language = merged.language === "nl" ? "nl" : "en";
     merged.privacyWelcomeSeen = Boolean(merged.privacyWelcomeSeen);
     merged.lastBackupAt = typeof merged.lastBackupAt === "number" ? merged.lastBackupAt : null;
+    merged.pillTallyStartDate =
+      typeof merged.pillTallyStartDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(merged.pillTallyStartDate)
+        ? merged.pillTallyStartDate
+        : null;
+    merged.pillTallyEndDate =
+      typeof merged.pillTallyEndDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(merged.pillTallyEndDate)
+        ? merged.pillTallyEndDate
+        : null;
+    merged.pillTallyEndToday = merged.pillTallyEndToday !== false;
+    merged.pillTallyStartingCount =
+      merged.pillTallyStartingCount != null &&
+      merged.pillTallyStartingCount !== "" &&
+      Number.isFinite(Number(merged.pillTallyStartingCount)) &&
+      Number(merged.pillTallyStartingCount) >= 0
+        ? Math.round(Number(merged.pillTallyStartingCount) * 100) / 100
+        : null;
 
     // One-time migration for existing users upgrading from 3–5h window to 4–6h window
     if (rawSettings && !rawSettings.spacingWindowMigratedV2) {
@@ -258,9 +278,39 @@
 
     const todayDoses = store.doses.filter((d) => C.isSameLocalDay(d.timestamp, now));
     const todayMg = todayDoses.reduce((sum, d) => sum + d.doseMg, 0);
+    const todayPills = Math.round((todayMg / C.PILL_STRENGTH_MG) * 100) / 100;
     const last24hMg = store.doses
       .filter((d) => d.timestamp >= now - 86400000)
       .reduce((sum, d) => sum + d.doseMg, 0);
+
+    const pillTally = C.computePillTally(store.doses, {
+      startDate: s.pillTallyStartDate,
+      endDate: s.pillTallyEndDate,
+      endToday: s.pillTallyEndToday,
+      startingPills: s.pillTallyStartingCount,
+      nowMs: now
+    });
+    const todayYmd = C.toDateInputValue(now);
+    const pillRangeBadge =
+      pillTally.startDateStr === todayYmd && pillTally.endDateStr === todayYmd
+        ? t("pillTallyTodayOnly")
+        : pillTally.isEndToday
+        ? t("pillTallyRangeToToday", { start: C.formatShortDate(pillTally.startMs) })
+        : t("pillTallyRangeSpan", {
+            start: C.formatShortDate(pillTally.startMs),
+            end: C.formatShortDate(pillTally.endMs)
+          });
+    const pillCountStr = `${C.formatPillCount(pillTally.totalPills)} ${
+      Math.abs(pillTally.totalPills - 1) < 1e-6 ? t("pillWordOne") : t("pillWordMany")
+    }`;
+    const pillLeftTone =
+      pillTally.remainingPills == null
+        ? ""
+        : pillTally.remainingPills <= 0
+        ? "tone-rose"
+        : pillTally.remainingPills <= 5
+        ? "tone-amber"
+        : "tone-safe";
 
     const heroTone =
       spacing.status === "TOO_SOON"
@@ -353,12 +403,35 @@
         <div class="stat-card">
           <div class="stat-label">${esc(t("statTodayTotal"))}</div>
           <div class="stat-value">${C.formatMg(todayMg)}</div>
-          <div class="stat-sub">${todayDoses.length} ${esc(todayDoses.length === 1 ? t("doseWordOne") : t("doseWordMany"))}</div>
+          <div class="stat-sub">${todayDoses.length} ${esc(todayDoses.length === 1 ? t("doseWordOne") : t("doseWordMany"))}${todayPills > 0 ? ` • ${C.formatPillCount(todayPills)} ${esc(Math.abs(todayPills - 1) < 1e-6 ? t("pillWordOne") : t("pillWordMany"))}` : ""}</div>
         </div>
         <div class="stat-card">
           <div class="stat-label">${esc(t("statLast24h"))}</div>
           <div class="stat-value">${C.formatMg(last24hMg)}</div>
           <div class="stat-sub">${esc(t("statIncludesOvernight"))}</div>
+        </div>
+      </div>
+
+      <div class="stat-card pill-tally-card" id="btn-pill-tally" role="button" tabindex="0" aria-label="${esc(t("pillTallyTitle"))}">
+        <div class="pill-tally-top">
+          <div class="stat-label">${esc(t("pillTallyTitle"))}</div>
+          <span class="pill-range-chip">${esc(pillRangeBadge)} ▾</span>
+        </div>
+        <div class="pill-tally-body">
+          <div>
+            <div class="stat-value">${esc(pillCountStr)}</div>
+            <div class="stat-sub">${C.formatMg(pillTally.totalMg)} • ${pillTally.doseCount} ${esc(pillTally.doseCount === 1 ? t("doseWordOne") : t("doseWordMany"))}</div>
+          </div>
+          <div class="pill-tally-right">
+            ${
+              pillTally.remainingPills != null
+                ? `
+                  <div class="pill-left-val ${pillLeftTone}">${esc(t("pillTallyLeftVal", { n: C.formatPillCount(pillTally.remainingPills) }))}</div>
+                  <div class="stat-sub">${esc(t("pillTallyOfStart", { n: C.formatPillCount(pillTally.startingPills) }))}</div>
+                `
+                : `<span class="pill-edit-hint">${esc(t("pillTallySetHint"))}</span>`
+            }
+          </div>
         </div>
       </div>
 
@@ -1111,6 +1184,13 @@
     byId("btn-quick-checkin")?.addEventListener("click", () => openCheckInSheet(null));
     byId("btn-banner-bp")?.addEventListener("click", () => openBpSheet(null));
     byId("btn-bp-add")?.addEventListener("click", () => openBpSheet(null));
+    byId("btn-pill-tally")?.addEventListener("click", () => openPillTallySheet());
+    byId("btn-pill-tally")?.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        openPillTallySheet();
+      }
+    });
 
     byId("btn-install-pwa")?.addEventListener("click", async () => {
       if (deferredInstallPrompt) {
@@ -2515,6 +2595,230 @@
           saveStore();
           closeSheet();
           showToast(t("allDataDeletedToast"));
+          render();
+        });
+      }
+    );
+  }
+
+  function openPillTallySheet() {
+    const now = Date.now();
+    const s = store.settings;
+    const initial = C.computePillTally(store.doses, {
+      startDate: s.pillTallyStartDate,
+      endDate: s.pillTallyEndDate,
+      endToday: s.pillTallyEndToday,
+      startingPills: s.pillTallyStartingCount,
+      nowMs: now
+    });
+
+    let startDate = initial.startDateStr;
+    let endDate = initial.endDateStr;
+    let endToday = s.pillTallyEndToday !== false;
+    let startingStr = s.pillTallyStartingCount != null ? String(s.pillTallyStartingCount) : "";
+
+    function pillWord(n) {
+      return Math.abs(n - 1) < 1e-6 ? t("pillWordOne") : t("pillWordMany");
+    }
+
+    function renderPreviewHtml() {
+      const parsedStart =
+        startingStr.trim() === ""
+          ? null
+          : Number.isFinite(Number(startingStr)) && Number(startingStr) >= 0
+          ? Number(startingStr)
+          : null;
+      const tally = C.computePillTally(store.doses, {
+        startDate,
+        endDate,
+        endToday,
+        startingPills: parsedStart,
+        nowMs: Date.now()
+      });
+
+      const leftToneStyle =
+        tally.remainingPills == null
+          ? ""
+          : tally.remainingPills <= 0
+          ? "color:var(--rose);"
+          : tally.remainingPills <= 5
+          ? "color:var(--amber);"
+          : "color:var(--safe);";
+
+      const breakdownHtml = tally.breakdown.length
+        ? tally.breakdown
+            .map(
+              (b) => `
+              <div class="kv-row">
+                <span>${esc(b.doseLabel)} × ${b.count} (${esc(C.formatMg(b.totalMg))})</span>
+                <span>${C.formatPillCount(b.pills)} ${esc(pillWord(b.pills))}</span>
+              </div>
+            `
+            )
+            .join("")
+        : `<div class="field-hint" style="margin:2px 0 0;">${esc(t("pillTallyNoDosesRange"))}</div>`;
+
+      return `
+        <div class="kv-row">
+          <span>${esc(t("pillTallyTakenLabel"))}</span>
+          <span><strong>${C.formatPillCount(tally.totalPills)} ${esc(pillWord(tally.totalPills))}</strong> (${C.formatMg(tally.totalMg)})</span>
+        </div>
+        ${
+          tally.remainingPills != null
+            ? `
+          <div class="kv-row">
+            <span>${esc(t("pillTallyEstLeftLabel"))}</span>
+            <span style="${leftToneStyle}"><strong>${C.formatPillCount(tally.remainingPills)} ${esc(pillWord(tally.remainingPills))}</strong> (${esc(t("pillTallyOfStart", { n: C.formatPillCount(tally.startingPills) }))})</span>
+          </div>
+        `
+            : ""
+        }
+        ${breakdownHtml}
+      `;
+    }
+
+    openSheet(
+      `
+      <div>
+        <h2 class="sheet-title">${esc(t("pillTallySheetTitle"))}</h2>
+        <p class="field-hint" style="margin:3px 0 0;">${esc(t("pillTallySheetSub"))}</p>
+      </div>
+
+      <div class="chip-row">
+        <button type="button" class="chip" data-pill-preset="today">${esc(t("pillTallyPresetToday"))}</button>
+        <button type="button" class="chip" data-pill-preset="7">${esc(t("pillTallyPreset7"))}</button>
+        <button type="button" class="chip" data-pill-preset="14">${esc(t("pillTallyPreset14"))}</button>
+        <button type="button" class="chip" data-pill-preset="30">${esc(t("pillTallyPreset30"))}</button>
+        <button type="button" class="chip" data-pill-preset="all">${esc(t("pillTallyPresetAll"))}</button>
+      </div>
+
+      <div class="grid-2">
+        <div class="field">
+          <label class="field-label" for="pill-start-date">${esc(t("pillTallyStartDate"))}</label>
+          <input class="input" id="pill-start-date" type="date" value="${esc(startDate)}">
+        </div>
+        <div class="field">
+          <label class="field-label" for="pill-end-date">${esc(t("pillTallyEndDate"))}</label>
+          <input class="input" id="pill-end-date" type="date" value="${esc(endDate)}">
+        </div>
+      </div>
+
+      <div class="toggle-row">
+        <label for="pill-end-today" style="cursor:pointer;flex:1;">
+          <div class="field-label">${esc(t("pillTallyEndTodayLabel"))}</div>
+          <div class="field-hint">${esc(t("pillTallyEndTodayHint"))}</div>
+        </label>
+        <label class="switch">
+          <input type="checkbox" id="pill-end-today" ${endToday ? "checked" : ""}>
+          <span class="slider"></span>
+        </label>
+      </div>
+
+      <div class="field">
+        <label class="field-label" for="pill-start-count">${esc(t("pillTallyStartCountLabel"))}</label>
+        <span class="field-hint">${esc(t("pillTallyStartCountHint"))}</span>
+        <input class="input" id="pill-start-count" type="number" step="0.5" min="0" inputmode="decimal" value="${esc(startingStr)}" placeholder="${esc(t("pillTallyStartCountPlaceholder"))}">
+      </div>
+
+      <div class="kv-list" id="pill-tally-preview">${renderPreviewHtml()}</div>
+
+      <p class="field-hint" style="margin:0;">${esc(t("pillTallyPrivateNote"))}</p>
+
+      <div class="grid-2">
+        <button type="button" class="btn btn-outline" id="sheet-cancel">${esc(t("cancelBtn"))}</button>
+        <button type="button" class="btn btn-primary" id="sheet-save-pill">${esc(t("pillTallySaveBtn"))}</button>
+      </div>
+      `,
+      (sheet) => {
+        const startInp = sheet.querySelector("#pill-start-date");
+        const endInp = sheet.querySelector("#pill-end-date");
+        const endTodayChk = sheet.querySelector("#pill-end-today");
+        const startCountInp = sheet.querySelector("#pill-start-count");
+        const previewEl = sheet.querySelector("#pill-tally-preview");
+
+        function updatePreview() {
+          if (previewEl) previewEl.innerHTML = renderPreviewHtml();
+        }
+
+        sheet.querySelectorAll("[data-pill-preset]").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            const preset = btn.dataset.pillPreset;
+            const nowMs = Date.now();
+            const todayStr = C.toDateInputValue(nowMs);
+            if (preset === "today") {
+              startDate = todayStr;
+            } else if (preset === "all") {
+              const earliest = store.doses.length
+                ? Math.min(...store.doses.map((d) => d.timestamp))
+                : nowMs;
+              startDate = C.toDateInputValue(earliest);
+            } else {
+              const days = parseInt(preset, 10) || 30;
+              const d = new Date(nowMs);
+              d.setDate(d.getDate() - (days - 1));
+              startDate = C.toDateInputValue(d.getTime());
+            }
+            endToday = true;
+            endDate = todayStr;
+            if (startInp) startInp.value = startDate;
+            if (endInp) endInp.value = endDate;
+            if (endTodayChk) endTodayChk.checked = true;
+            updatePreview();
+          });
+        });
+
+        startInp?.addEventListener("change", (e) => {
+          if (e.target.value) {
+            startDate = e.target.value;
+            updatePreview();
+          }
+        });
+
+        endInp?.addEventListener("change", (e) => {
+          if (e.target.value) {
+            endDate = e.target.value;
+            endToday = false;
+            if (endTodayChk) endTodayChk.checked = false;
+            updatePreview();
+          }
+        });
+
+        endTodayChk?.addEventListener("change", (e) => {
+          endToday = e.target.checked;
+          if (endToday) {
+            endDate = C.toDateInputValue(Date.now());
+            if (endInp) endInp.value = endDate;
+          }
+          updatePreview();
+        });
+
+        startCountInp?.addEventListener("input", (e) => {
+          startingStr = e.target.value;
+          updatePreview();
+        });
+
+        sheet.querySelector("#sheet-cancel")?.addEventListener("click", closeSheet);
+
+        sheet.querySelector("#sheet-save-pill")?.addEventListener("click", () => {
+          const trimmed = startingStr.trim();
+          let parsedCount = null;
+          if (trimmed !== "") {
+            const val = parseFloat(trimmed);
+            if (!Number.isFinite(val) || val < 0) {
+              showToast(t("pillTallyInvalidStartToast"));
+              return;
+            }
+            parsedCount = Math.round(val * 100) / 100;
+          }
+
+          const normalized = C.parseLocalDateRange(startDate, endDate, endToday, Date.now());
+          store.settings.pillTallyStartDate = normalized.startDateStr;
+          store.settings.pillTallyEndDate = endToday ? null : normalized.endDateStr;
+          store.settings.pillTallyEndToday = endToday;
+          store.settings.pillTallyStartingCount = parsedCount;
+          saveStore();
+          closeSheet();
+          showToast(t("pillTallySavedToast"));
           render();
         });
       }

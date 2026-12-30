@@ -415,6 +415,73 @@ button, input, textarea, select {
   color: var(--text-muted);
 }
 
+/* Pill Tally Card (Today tab stat area, personal-only) */
+.pill-tally-card {
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  transition: background 0.15s ease, border-color 0.15s ease, transform 0.08s ease;
+}
+
+.pill-tally-card:hover {
+  background: var(--surface-subtle);
+}
+
+.pill-tally-card:active {
+  transform: scale(0.992);
+}
+
+.pill-tally-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.pill-range-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: var(--primary-soft);
+  color: var(--primary-soft-text);
+  white-space: nowrap;
+}
+
+.pill-tally-body {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.pill-tally-right {
+  text-align: right;
+  flex-shrink: 0;
+}
+
+.pill-left-val {
+  font-size: 1.05rem;
+  font-weight: 800;
+  letter-spacing: -0.015em;
+  line-height: 1.2;
+}
+
+.pill-left-val.tone-safe { color: var(--safe); }
+.pill-left-val.tone-amber { color: var(--amber); }
+.pill-left-val.tone-rose { color: var(--rose); }
+
+.pill-edit-hint {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--primary);
+  white-space: nowrap;
+}
+
 /* Buttons */
 .btn {
   display: inline-flex;
